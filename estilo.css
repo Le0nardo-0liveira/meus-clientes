@@ -132,7 +132,19 @@ textarea[readonly] { color: var(--suave); }
 .e-conversando, .e-proposta { background: var(--azul-claro); color: var(--azul-texto); }
 .e-fechado, .e-pago { background: var(--azul); color: #fff; }
 .e-nao { background: none; color: var(--suave); }
-.tabela .data { display: none; }
+.tabela a { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
+.tabela a > span { grid-row: span 2; }
+.tabela .etapa, .tabela .data { justify-self: end; }
+.tabela .data { font-size: 13px; align-self: start; }
+.tabela .etapa { align-self: end; }
+.tabela .etapa:has(+ .data:empty) { grid-row: span 2; align-self: center; }
+.tabela .data:empty { display: none; }
+.lugar { display: grid; grid-template-columns: 96px 1fr; gap: 12px; }
+.achados label { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 10px 16px; cursor: pointer; }
+.achados input { width: 22px; height: 22px; min-height: 0 !important; flex: none; }
+.achados + .principal { position: sticky; bottom: calc(var(--barra) + 10px); width: 100%; min-height: 54px; margin-top: 14px; }
+.mais { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; color: var(--azul-texto); }
+.depois .aviso { margin-top: 12px; }
 .chips { display: flex; gap: 8px; margin: 12px -16px 16px; padding: 4px 16px; overflow-x: auto; scrollbar-width: none; }
 .chips button { flex: none; min-height: 44px; padding: 8px 14px; border-radius: 12px; background: var(--relevo); font-size: 15px; font-weight: 600; white-space: nowrap; }
 .chips span { color: var(--suave); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -192,8 +204,9 @@ dialog .linhas { box-shadow: none; margin: 12px -20px 0; border-radius: 0; }
 
 @media (min-width: 620px) {
   dialog { margin: auto; border-radius: 22px; padding-bottom: 24px; }
-  .tabela a { display: grid; grid-template-columns: 1fr 130px 130px; }
-  .tabela .data { display: block; text-align: right; }
+  .tabela a { grid-template-columns: 1fr 130px 130px; }
+  .tabela a > span, .tabela .etapa, .tabela .etapa:has(+ .data:empty) { grid-row: auto; align-self: center; }
+  .tabela .data { font-size: 14px; align-self: center; }
   .tabela .etapa { justify-self: start; }
   .tabela .e-nao { padding-left: 0; }
 }

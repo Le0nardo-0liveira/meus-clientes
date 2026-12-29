@@ -1,5 +1,5 @@
 // Clientes INVENTADOS, para a demonstração. Nenhum nome ou telefone é real.
-import { novo, ACOES, somar, MODELOS } from './regras.js?v=d07b50a5f7';
+import { novo, ACOES, somar, MODELOS } from './regras.js?v=8626cb412e';
 export const DIA = '2027-01-12';
 
 export function exemplos() {
@@ -28,5 +28,5 @@ export function exemplos() {
     c('Vidros Horizonte', 'vidraçaria', 'Vila Modelo', 5, 58),
     c('Salão Recanto das Festas', 'eventos', 'Exemplópolis', 4.5, 377),
   ].map((x) => ({ ...x, versao: 1 }));
-  return { clientes, ajustes: { modelos: Object.fromEntries(Object.entries(MODELOS).map(([k, m]) => [k, m.texto])) } };
+  return { clientes, ajustes: { nome: 'Bia', modelos: Object.fromEntries(Object.entries(MODELOS).map(([k, m]) => [k, m.texto])) } };
 }

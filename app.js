@@ -1,6 +1,7 @@
 // Telas e cliques. As regras da venda estão em regras.js.
-import * as R from './regras.js?v=d07b50a5f7';
-import { banco, demo, agora } from './dados.js?v=d07b50a5f7';
+import * as R from './regras.js?v=8626cb412e';
+import { banco, demo, agora } from './dados.js?v=8626cb412e';
+import { RAMOS, ESTADOS, cidadeLimpa, filtrar as filtrarAchados, procurar } from './achar.js?v=8626cb412e';
 
 const S = { clientes: [], ajustes: {}, logado: false, pronto: false, erro: '', foco: null, msg: {}, filtro: 'todos', busca: '' };
 const $ = (s, em = document) => em.querySelector(s);
@@ -48,7 +49,7 @@ function motivoFila(c) {
 // Texto da mensagem de cada cliente, enquanto a pessoa mexe.
 function mensagem(c) {
   const tipo = S.msg[c.id]?.tipo ?? R.modeloPara(c);
-  const salvo = S.ajustes.modelos?.[tipo], padrao = R.preencher(salvo ?? R.MODELOS[tipo].texto, c);
+  const salvo = S.ajustes.modelos?.[tipo], padrao = R.preencher(salvo ?? R.MODELOS[tipo].texto, c, S.ajustes.nome);
   return { tipo, padrao, aprovado: !!salvo, texto: S.msg[c.id]?.texto ?? padrao, aberto: !!S.msg[c.id]?.aberto };
 }
 const GAVETA_MSG = demo ? 'mc-msg-demo-3' : 'mc-msg-3';
@@ -68,7 +69,7 @@ function acao(c) {
   if (c.etapa === 'nao') return html`${R.parou(c) && html`<p class="explica">Pediu para parar. Só volte a falar se a pessoa chamar você.</p>`}<div class="acoes">${b('respondeu', 'Voltou a falar comigo')}</div>`;
   if (ligar && x?.ligou) return html`<p class="pergunta">Pode mandar no WhatsApp?</p>${b('autorizou', 'Autorizou', 'principal')}
     <div class="acoes">${x.ligou !== 'visita' && b('naoAtendeu', 'Não atendeu')}${b('naoQuis', 'Não quis')}${b('fechado', 'Voltar', 'simples')}</div>`;
-  if (ligar) return html`<div class="roteiro"><span>${c.origem === 'indicacao' ? 'Ligue, ou peça a quem indicou para perguntar' : 'O que dizer'}</span><q>${R.preencher(R.ROTEIRO, c)}</q></div>
+  if (ligar) return html`<div class="roteiro"><span>${c.origem === 'indicacao' ? 'Ligue, ou peça a quem indicou para perguntar' : 'O que dizer'}</span><q>${R.preencher(R.ROTEIRO, c, S.ajustes.nome)}</q>${!S.ajustes.nome && html`<a class="mais" href="#/ajustes">Colocar seu nome</a>`}</div>
     ${c.telefone ? html`<a class="botao principal" data-a="ligar" data-id="${c.id}" href="${demo ? '#' : `tel:+${c.telefone}`}">${icone('fone')}Ligar: ${R.mostrarTelefone(c.telefone)}</a>` : html`<p class="explica">Falta o telefone. Preencha em Dados.</p>`}
     <div class="acoes">${b('falei', c.origem === 'indicacao' ? 'Já autorizou' : 'Falei pessoalmente')}${b('amanha', 'Deixar para amanhã')}${b('naoQuis', 'Não chamar', 'simples')}</div>`;
   if (c.etapa === 'fechado' && c.vez === 'dele' && !x?.tipo) return html`<p class="pergunta">O site está pronto?</p><p class="explica">Falta receber ${R.reais(c.valor - R.entrada(c))}.</p>${b('pronto', 'Sim, cobrar o restante', 'principal')}<div class="acoes">${b('aindaNao', 'Ainda não')}${b('pagou', `Recebi ${R.reais(c.valor - R.entrada(c))}`)}</div>`;
@@ -84,6 +85,7 @@ function acao(c) {
     <div class="acoes">${zap('', 'Abrir de novo')}${b('naoEnviei', 'Não enviei')}</div>`;
   return html`<label class="texto"><span>Mensagem recomendada: ${R.MODELOS[m.tipo].nome.toLowerCase()}</span><textarea id="msg-${c.id}" data-i="msg" data-id="${c.id}" rows="4" ${!m.aprovado && new Cru('readonly')}>${m.texto}</textarea></label>${m.aprovado && html`<p class="ajuda"><span ${m.texto !== m.padrao && new Cru('hidden')}>Toque no texto para editar.</span><button data-a="padrao" data-id="${c.id}" ${m.texto === m.padrao && new Cru('hidden')}>Voltar à recomendada</button></p>`}
     ${!m.aprovado ? html`<a class="botao principal" href="#/mensagens">Ler e aprovar este texto</a>`
+    : m.texto.includes(R.SEM_NOME) ? html`<a class="botao principal" href="#/ajustes">Colocar seu nome</a>`
     : zap('principal', 'Abrir WhatsApp')}
     <div class="acoes">${outras}</div>`;
 }
@@ -92,36 +94,37 @@ function acao(c) {
 function telaHoje() {
   const d = hoje(), f = R.fila(S.clientes, d), n = R.contarHoje(S.clientes, d);
   const atual = f.itens.find((c) => c.id === S.foco) ?? f.itens[0], resto = f.itens.filter((c) => c !== atual);
+  const acaba = Math.ceil(S.clientes.filter((c) => c.etapa === 'chamar' && R.precisaLigar(c)).length / R.LIGACOES_DIA);
   const h = agora().getHours(), fora = !R.domingo(d) && (h < R.HORARIO[0] || h >= R.HORARIO[1]);
   const [mot, tom] = atual ? motivoFila(atual) : [];
-  const vazio = !S.clientes.length ? html`<h2>Comece pela sua lista</h2><p>Importe seus contatos ou cadastre alguém. A primeira pessoa para chamar aparece aqui.</p><div class="acoes"><a class="botao principal" href="#/ajustes">Importar contatos</a><button class="botao" data-a="novo">Cadastrar alguém</button></div>`
+  const vazio = !S.clientes.length ? html`<h2>Comece pela sua lista</h2><p>Importe seus contatos ou cadastre alguém. A primeira pessoa para chamar aparece aqui.</p><div class="acoes"><a class="botao principal" href="#/achar">Achar clientes</a><a class="botao" href="#/ajustes">Importar lista</a><button class="botao" data-a="novo">Cadastrar alguém</button></div>`
     : R.domingo(d) ? html`<h2>Domingo é só para responder</h2><p>Ninguém está esperando você. A fila volta na segunda.</p>`
-    : html`<h2>Fila de hoje terminada</h2><p>${n.ligacoes >= R.LIGACOES_DIA ? `Você ligou para ${n.ligacoes} pessoas. Os próximos ficam para amanhã.` : 'Não há mais ninguém para hoje. Que tal pedir uma indicação?'}</p><div class="acoes"><button class="botao" data-a="novo">Cadastrar alguém</button></div>`;
+    : html`<h2>Fila de hoje terminada</h2><p>${n.ligacoes >= R.LIGACOES_DIA ? `Você ligou para ${n.ligacoes} pessoas. Os próximos ficam para amanhã.` : 'Não há mais ninguém para hoje. Que tal pedir uma indicação?'}</p><div class="acoes"><a class="botao" href="#/achar">Achar clientes</a><button class="botao" data-a="novo">Cadastrar alguém</button></div>`;
   return html`<header class="topo"><div><h1>Hoje</h1><p>${R.formatar(d, { weekday: 'long', day: 'numeric' })}</p></div><button class="botao" data-a="quemRespondeu">Alguém respondeu</button></header>
     ${blocoMeta()}
     <div class="hoje"><section class="cartao agora" aria-label="Próxima pessoa">${atual ? html`<div class="chega" data-quem="${atual.id}"><p class="motivo ${tom}">${mot}</p>
       <h2><a href="#/cliente/${atual.id}">${atual.nome}</a></h2><p class="sub">${[sub(atual), ...fatos(atual)].filter(Boolean).join('. ')}</p>
       ${fora && atual.vez === 'dele' && html`<p class="aviso">Fora do horário: chame das ${R.HORARIO[0]}h às ${R.HORARIO[1]}h.</p>`}${acao(atual)}</div>` : html`<div class="vazio">${vazio}</div>`}</section>
     <section class="depois"><header><h2>Depois</h2><p><b>${n.ligacoes} de ${R.LIGACOES_DIA}</b> ligações hoje</p></header>
-      ${resto.length ? html`<ul class="linhas">${resto.slice(0, 6).map((c) => { const [t, tm] = motivoFila(c); return html`<li><button data-a="focar" data-id="${c.id}"><span><b>${c.nome}</b><small class="${tm}">${t}</small></span>${icone('vai')}</button></li>`; })}</ul>${resto.length > 6 && html`<p class="nota">E mais ${resto.length - 6} na fila de hoje.</p>`}` : html`<p class="nota">Ninguém mais na fila.</p>`}</section></div>`;
+      ${resto.length ? html`<ul class="linhas">${resto.slice(0, 3).map((c) => { const [m0, tm] = motivoFila(c), t = R.precisaLigar(c) && !c.tentativas && sub(c) ? `Ligar. ${sub(c)}` : m0; return html`<li><button data-a="focar" data-id="${c.id}"><span><b>${c.nome}</b><small class="${tm}">${t}</small></span>${icone('vai')}</button></li>`; })}</ul>${resto.length > 3 && html`<p class="nota">E mais ${resto.length - 3} na fila de hoje.</p>`}` : html`<p class="nota">Ninguém mais na fila.</p>`}${acaba > 0 && acaba <= 5 && html`<p class="aviso">Sua lista de ligações acaba em ${acaba} ${acaba === 1 ? 'dia' : 'dias'}. Peça indicações ou procure mais.</p><a class="mais" href="#/achar">Achar clientes</a>`}</section></div>`;
 }
 
 const semAcento = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-const combina = (c, t) => { const n = t.replace(/\D/g, ''); return semAcento(`${c.nome} ${c.ramo} ${c.cidade}`).includes(semAcento(t.trim())) || (n.length > 3 && c.telefone.includes(n)); };
+const combina = (c, t) => { const n = t.replace(/\D/g, ''); const alvo = semAcento(`${c.nome} ${c.ramo} ${c.cidade}`); return semAcento(t).trim().split(/\s+/).every((p) => alvo.includes(p)) || (n.length > 3 && c.telefone.includes(n)); };
 // Primeiro o que ainda pode virar venda.
-const ORDEM_LISTA = ['proposta', 'conversando', 'chamei', 'chamar', 'fechado', 'pago', 'nao'];
+const ORDEM_LISTA = ['proposta', 'conversando', 'fechado', 'chamei', 'chamar', 'pago', 'nao'];
 function listaClientes() {
   const d = hoje();
   const l = S.clientes.filter((c) => (S.filtro === 'todos' || c.etapa === S.filtro) && combina(c, S.busca));
-  l.sort((a, b) => ORDEM_LISTA.indexOf(a.etapa) - ORDEM_LISTA.indexOf(b.etapa) || (a.proximo ?? '9').localeCompare(b.proximo ?? '9') || a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR'));
+  l.sort((a, b) => (b.vez === 'minha') - (a.vez === 'minha') || ORDEM_LISTA.indexOf(a.etapa) - ORDEM_LISTA.indexOf(b.etapa) || (a.proximo ?? '9').localeCompare(b.proximo ?? '9') || a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR'));
   if (!l.length) return html`<p class="nota">${S.busca ? `Ninguém encontrado para “${S.busca}”.` : 'Ninguém nesta etapa.'}</p>`;
   return html`<ul class="linhas tabela">${l.map((c) => { const q = c.proximo && !['pago', 'nao'].includes(c.etapa) ? R.quando(c.proximo, d) : ''; return html`<li><a href="#/cliente/${c.id}"><span><b>${c.nome}</b><small>${sub(c) || R.mostrarTelefone(c.telefone)}</small></span><em class="etapa e-${c.etapa}">${R.ETAPAS[c.etapa]}</em><small class="data ${q.startsWith('atrasado') ? 'tarde' : ''}">${c.vez === 'minha' ? 'responder' : q}</small></a></li>`; })}</ul>`;
 }
 function telaClientes() {
   const conta = (e) => S.clientes.filter((c) => c.etapa === e).length;
-  return html`<header class="topo"><div><h1>Clientes</h1></div><button class="botao principal so-largo" data-a="novo">${icone('mais')}Novo cliente</button></header>
+  return html`<header class="topo"><div><h1>Clientes</h1></div><a class="botao" href="#/achar">${icone('busca')}Achar clientes</a></header>
     <label class="busca">${icone('busca')}<span class="so-leitor">Buscar cliente</span><input id="busca" type="search" data-i="busca" placeholder="Nome, ramo, cidade ou telefone" value="${S.busca}" autocomplete="off"></label>
-    <div class="chips" role="group" aria-label="Filtrar por etapa">${[['todos', 'Todos', S.clientes.length], ...Object.entries(R.ETAPAS).map(([k, t]) => [k, t, conta(k)])].map(([k, t, n]) => html`<button data-a="filtrar" data-v="${k}" aria-pressed="${S.filtro === k}">${t} <span>${n}</span></button>`)}</div>
+    <div class="chips" role="group" aria-label="Filtrar por etapa">${[['todos', 'Todos', S.clientes.length], ...Object.entries(R.ETAPAS).map(([k, t]) => [k, t, conta(k)])].filter(([k, , n]) => n || k === 'todos' || k === S.filtro).map(([k, t, n]) => html`<button data-a="filtrar" data-v="${k}" aria-pressed="${S.filtro === k}">${t} <span>${n}</span></button>`)}</div>
     <div id="lista">${listaClientes()}</div>`;
 }
 
@@ -149,16 +152,27 @@ function telaCliente(id) {
         <p class="erro" role="alert" hidden></p><div class="acoes"><button class="botao">Salvar dados</button><button type="button" class="botao perigo" data-a="excluir" data-id="${c.id}">Apagar cliente</button></div></form></div></div>`;
 }
 
+function telaAchar() {
+  const a = S.achar ?? {}, uf = a.uf ?? S.ajustes.uf ?? 'DF', n = a.itens?.length;
+  return html`<a class="voltar" href="#/clientes">${icone('volta')}Clientes</a><header class="topo"><div><h1>Achar clientes</h1><p>Procura empresas com telefone e sem site cadastrado em um mapa aberto.</p></div></header><div class="estreito">
+    <form class="cartao" data-f="achar" data-id="achar"><label class="campo"><span>Ramo</span><select name="ramo">${Object.entries(RAMOS).map(([k, [t]]) => html`<option value="${k}" ${k === a.ramo && new Cru('selected')}>${t}</option>`)}</select></label>
+      <div class="lugar"><label class="campo"><span>Estado</span><select name="uf">${ESTADOS.map((e) => html`<option ${e === uf && new Cru('selected')}>${e}</option>`)}</select></label><label class="campo"><span>Cidade, menos no DF</span><input name="cidade" value="${a.cidade ?? S.ajustes.cidade ?? ''}" maxlength="60" autocomplete="off"></label></div>
+      <p class="erro" role="alert" hidden></p><button class="botao principal">${icone('busca')}Procurar</button></form>
+    ${a.itens && html`<section aria-live="polite">${n ? html`<h2>${n} ${n === 1 ? 'empresa nova' : 'empresas novas'}</h2><p class="explica">Confira se a empresa já tem site antes de ligar. O mapa pode estar desatualizado.</p>
+      <form data-f="adicionar" data-id="adicionar"><ul class="linhas achados">${a.itens.slice(0, 60).map((x, i) => html`<li><label><input type="checkbox" name="i" value="${i}" ${i < R.LIGACOES_DIA && new Cru('checked')}><span><b>${x.nome}</b><small>${R.mostrarTelefone(x.telefone)}. ${x.site}</small></span></label></li>`)}</ul><button class="botao principal">Adicionar escolhidas</button></form>` : html`<h2>Nenhuma empresa nova</h2><p class="explica">Tente outro ramo, outra cidade ou confira os acentos do nome.</p>`}
+      <p class="nota">Dados: © colaboradores do OpenStreetMap.</p></section>`}</div>`;
+}
 function telaMensagens() {
   const ex = achar(S.foco) ?? S.clientes.find((c) => c.nota) ?? R.novo({ nome: 'Pet Sol', nota: 4.9, avaliacoes: 120 });
   return html`<a class="voltar" href="#/ajustes">${icone('volta')}Ajustes</a><header class="topo"><div><h1>Mensagens</h1><p>O site só usa os textos que você aprovar. Palavras entre chaves, como {negocio}, são trocadas pelos dados de cada cliente.</p></div></header>
     <div class="modelos">${Object.entries(R.MODELOS).map(([k, m]) => { const salvo = S.ajustes.modelos?.[k]; return html`<form class="cartao" data-f="modelo" data-id="${k}"><header><h2>${m.nome}</h2><span class="selo ${salvo ? 'ok' : ''}">${salvo ? 'Aprovado' : 'Falta aprovar'}</span></header>
       <label class="texto"><span>${m.quando}</span><textarea id="mod-${k}" name="texto" rows="6" maxlength="1200" required data-i="modelo">${salvo ?? m.texto}</textarea></label>
-      <details><summary>Ver como fica</summary><p class="previa">${R.preencher(salvo ?? m.texto, ex)}</p></details><div class="acoes"><button class="botao ${salvo ? '' : 'principal'}">${salvo ? 'Salvar mudança' : 'Aprovar este texto'}</button>${salvo && salvo !== m.texto && html`<button type="button" class="botao simples" data-a="recomendado" data-id="${k}">Voltar ao recomendado</button>`}</div></form>`; })}</div>`;
+      <details><summary>Ver como fica</summary><p class="previa">${R.preencher(salvo ?? m.texto, ex, S.ajustes.nome)}</p></details><div class="acoes"><button class="botao ${salvo ? '' : 'principal'}">${salvo ? 'Salvar mudança' : 'Aprovar este texto'}</button>${salvo && salvo !== m.texto && html`<button type="button" class="botao simples" data-a="recomendado" data-id="${k}">Voltar ao recomendado</button>`}</div></form>`; })}</div>`;
 }
 function telaAjustes() {
   const falta = Object.keys(R.MODELOS).filter((k) => !S.ajustes.modelos?.[k]).length;
   return html`<header class="topo"><h1>Ajustes</h1></header><div class="estreito">
+    <form class="cartao" data-f="nome" data-id="nome"><h2>Seu nome</h2><p class="explica">Aparece no que dizer ao ligar e nas mensagens novas.</p><label class="campo"><span>Como você se apresenta</span><input name="nome" value="${S.ajustes.nome ?? ''}" maxlength="40" required autocomplete="given-name"></label><button class="botao ${S.ajustes.nome ? '' : 'principal'}">Salvar nome</button></form>
     <ul class="linhas"><li><a href="#/mensagens"><span><b>Mensagens</b><small>${falta ? `${falta} ${falta === 1 ? 'texto falta' : 'textos faltam'} aprovar` : 'Todos os textos aprovados'}</small></span>${icone('vai')}</a></li></ul>
     <section class="cartao"><h2>Importar contatos</h2><p class="explica">Escolha o arquivo da sua lista. Quem já está aqui não entra de novo.</p><label class="botao arquivo">Escolher arquivo<input type="file" accept=".csv,.json,text/csv,application/json" data-c="importar"></label></section>
     <section class="cartao"><h2>Cópia de segurança</h2><p class="explica">Baixa todos os clientes em um arquivo. Ele tem telefones: guarde só com você.</p><button class="botao" data-a="baixar">Baixar cópia</button></section>
@@ -174,20 +188,21 @@ function telaEntrar() {
 const rota = () => location.hash.replace(/^#\/?/, '').split('/');
 let ultimaRota = null, ultimaPessoa = null;
 function desenhar() {
-  const [t = '', id] = rota(), nome = ['clientes', 'cliente', 'ajustes', 'mensagens'].includes(t) ? t : 'hoje', chave = `${nome}/${id ?? ''}`;
+  const [t = '', id] = rota(), nome = ['clientes', 'cliente', 'ajustes', 'mensagens', 'achar'].includes(t) ? t : 'hoje', chave = `${nome}/${id ?? ''}`;
   const el0 = document.activeElement, ativo = el0?.id, sel = el0?.selectionStart, acao0 = el0?.dataset?.a, noCartao = !!el0?.closest?.('.cartao');
   const rascunhos = ultimaRota === chave ? lerRascunhos() : [];
   if (S.pronto && !S.logado) { $('#moldura').innerHTML = telaEntrar().s; return; }
   const corpo = S.erro ? html`<div class="vazio"><h1>Não deu para abrir</h1><p>${S.erro}</p><button class="botao principal" data-a="tentarDeNovo">Tentar de novo</button></div>`
     : !S.pronto ? html`<div class="esqueleto" role="status"><span class="so-leitor">Abrindo</span><i></i><i></i><i></i></div>`
-    : { hoje: telaHoje, clientes: telaClientes, cliente: () => telaCliente(id), ajustes: telaAjustes, mensagens: telaMensagens }[nome]();
+    : { hoje: telaHoje, clientes: telaClientes, cliente: () => telaCliente(id), ajustes: telaAjustes, mensagens: telaMensagens, achar: telaAchar }[nome]();
   const aba = (h, t2, ic, on) => html`<a href="#/${h}" ${on && new Cru('aria-current="page"')}>${icone(ic)}<span>${t2}</span></a>`;
+  if (ultimaRota === 'clientes/' && chave !== ultimaRota) S.rolagem = scrollY;
   const antes = $('.chega')?.innerHTML;
   $('#moldura').innerHTML = html`${demo && html`<p class="faixa">Demonstração com clientes inventados</p>`}
-    <div class="casa"><nav class="menu" aria-label="Principal"><strong>Meus Clientes</strong>${aba('hoje', 'Hoje', 'hoje', nome === 'hoje')}${aba('clientes', 'Clientes', 'gente', ['clientes', 'cliente'].includes(nome))}${aba('ajustes', 'Ajustes', 'ajustes', ['ajustes', 'mensagens'].includes(nome))}<button data-a="novo">${icone('mais')}<span>Novo</span></button></nav>
+    <div class="casa"><nav class="menu" aria-label="Principal"><strong>Meus Clientes</strong>${aba('hoje', 'Hoje', 'hoje', nome === 'hoje')}${aba('clientes', 'Clientes', 'gente', ['clientes', 'cliente', 'achar'].includes(nome))}${aba('ajustes', 'Ajustes', 'ajustes', ['ajustes', 'mensagens'].includes(nome))}<button data-a="novo">${icone('mais')}<span>Novo</span></button></nav>
     <main id="tela" tabindex="-1">${corpo}</main></div>`.s;
-  document.title = `${{ hoje: 'Hoje', clientes: 'Clientes', cliente: achar(id)?.nome ?? 'Cliente', ajustes: 'Ajustes', mensagens: 'Mensagens' }[nome]} | Meus Clientes`;
-  if (ultimaRota !== chave) { scrollTo(0, 0); if (ultimaRota !== null) $('#tela').focus({ preventScroll: true }); ultimaRota = chave; } else if (acao0 && !ativo) {
+  document.title = `${{ hoje: 'Hoje', clientes: 'Clientes', cliente: achar(id)?.nome ?? 'Cliente', ajustes: 'Ajustes', mensagens: 'Mensagens', achar: 'Achar clientes' }[nome]} | Meus Clientes`;
+  if (ultimaRota !== chave) { scrollTo(0, chave === 'clientes/' && ultimaRota?.startsWith('cliente/') ? S.rolagem ?? 0 : 0); if (ultimaRota !== null) $('#tela').focus({ preventScroll: true }); ultimaRota = chave; } else if (acao0 && !ativo) {
     const igual = [...document.querySelectorAll(`[data-a="${acao0}"]`)].find((b) => b.dataset.id === el0.dataset.id && b.dataset.v === el0.dataset.v);
     (igual ?? (noCartao ? $('.cartao .principal') : null))?.focus({ preventScroll: true });
   } else if (ativo) {
@@ -393,6 +408,23 @@ document.addEventListener('change', async (e) => {
 });
 
 const FORMULARIOS = {
+  async achar(f, d) {
+    const cidade = d.uf === 'DF' ? 'DF' : cidadeLimpa(d.cidade); if (!cidade) throw new Error('Escreva o nome da cidade.');
+    const b = $('.principal', f); b.textContent = 'Procurando, até 30 segundos'; erroEm(f, '');
+    try {
+      // A demonstração não usa a internet: só empresas inventadas.
+      const l = demo ? Array.from({ length: 8 }, (_, i) => ({ tags: { name: `Empresa Inventada ${i + 1}`, phone: `61 90000-01${10 + i}` } })) : await procurar(d.uf, cidade, d.ramo);
+      S.achar = { ramo: d.ramo, uf: d.uf, cidade: d.cidade, itens: filtrarAchados(l, { lista: S.clientes, bloqueados: S.ajustes.bloqueados, cidade, ramo: d.ramo }) };
+      desenhar();
+    } finally { if (b.isConnected) b.textContent = 'Procurar'; }
+  },
+  async adicionar(f) {
+    const l = [...new FormData(f).getAll('i')].map((i) => S.achar.itens[i]); if (!l.length) throw new Error('Escolha pelo menos uma empresa.');
+    let ordem = S.clientes.reduce((m, c) => Math.max(m, c.ordem), 0);
+    S.clientes.push(...await banco.salvarVarios(l.map((x) => R.novo({ ...x, origem: 'lista', ordem: ++ordem })))); mudancas++;
+    S.achar = null; location.hash = '#/hoje'; desenhar(); avisar(l.length === 1 ? '1 empresa entrou na sua fila de ligações.' : `${l.length} empresas entraram na sua fila de ligações.`);
+  },
+  async nome(f, d) { const nome = d.nome.trim(); if (!nome) throw new Error('Escreva seu nome.'); await mudarAjustes((a) => ({ ...a, nome })); desenhar(); avisar('Nome salvo.'); },
   async entrar(f, d) { await banco.entrar(d.email.trim(), d.senha); S.pronto = false; await abrirTudo(); },
   async novo(f, d) {
     const nome = d.nome.trim(), tel = R.telefone(d.telefone), r = R.repetido(S.clientes, tel);

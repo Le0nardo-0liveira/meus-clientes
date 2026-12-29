@@ -154,19 +154,20 @@ export function meta(lista, hoje) {
 }
 
 // ---------- mensagens ----------
-export const ROTEIRO = 'Oi, aqui é o Leonardo. Eu faço sites para empresas e queria te mostrar uma ideia para {negocio}. Posso te mandar pelo WhatsApp?';
+export const ROTEIRO = 'Oi, aqui quem fala é {eu}. Eu faço sites para empresas e queria te mostrar uma ideia para {negocio}. Posso te mandar pelo WhatsApp?';
 export const MODELOS = {
-  autorizado: { nome: 'Primeira mensagem', quando: 'Para quem autorizou na ligação ou na visita.', texto: 'Olá! Aqui é o Leonardo, que falou com você sobre o site. Como combinamos, estou te chamando por aqui.\n\nA ideia é um site profissional para {negocio}, com seus serviços, fotos e um botão que leva o cliente direto para o seu WhatsApp.\n\nQuer que eu te mostre como ficaria?' },
-  indicacao: { nome: 'Primeira mensagem por indicação', quando: 'Para quem autorizou por meio de quem indicou.', texto: 'Olá, tudo bem? Meu nome é Leonardo e trabalho com criação de sites profissionais para empresas. Quem me indicou disse que eu podia te chamar por aqui.\n\nPosso te mostrar uma ideia de site para {negocio}?\n\nSe não tiver interesse, é só me avisar que não escrevo mais.' },
+  autorizado: { nome: 'Primeira mensagem', quando: 'Para quem autorizou na ligação ou na visita.', texto: 'Olá! Aqui é {eu}, falei com você sobre o site. Como combinamos, estou te chamando por aqui.\n\nA ideia é um site profissional para {negocio}, com seus serviços, fotos e um botão que leva o cliente direto para o seu WhatsApp.\n\nQuer que eu te mostre como ficaria?' },
+  indicacao: { nome: 'Primeira mensagem por indicação', quando: 'Para quem autorizou por meio de quem indicou.', texto: 'Olá, tudo bem? Meu nome é {eu} e trabalho com criação de sites profissionais para empresas. Quem me indicou disse que eu podia te chamar por aqui.\n\nPosso te mostrar uma ideia de site para {negocio}?\n\nSe não tiver interesse, é só me avisar que não escrevo mais.' },
   resposta: { nome: 'Resposta', quando: 'Para quem respondeu e quer conversar.', texto: 'Obrigado por responder! Para eu te apresentar uma ideia que combine com {negocio}, me conta duas coisas:\n\n1. Quais serviços você mais quer destacar?\n2. O que você espera do site: mais contatos, mostrar seu trabalho ou outra coisa?' },
   retorno: { nome: 'Retorno', quando: 'Para quem parou de responder.', texto: 'Olá! Retomando nossa conversa sobre o site para {negocio}. Ficou alguma dúvida que eu possa responder?\n\nSe não for o momento, sem problema, é só me avisar.' },
   proposta: { nome: 'Proposta', quando: 'Preço e condições.', texto: 'Olá! Segue a proposta para {negocio}:\n\n• Criação do site com design próprio, apresentando serviços, fotos, localização e botão de WhatsApp\n• Versão para celular e computador\n• Investimento: {valor}, sendo {entrada} para começar e {restante} na entrega\n• Mensalidade: {mensalidade}, com hospedagem e pequenas mudanças\n\nPodemos começar?' },
   fechamento: { nome: 'Resposta sobre a proposta', quando: 'Para quem respondeu depois de receber o preço.', texto: 'Obrigado por responder! Ficou alguma dúvida sobre a proposta?\n\nSe estiver tudo certo, começamos com a entrada de {entrada}. Posso te mandar o Pix?' },
   restante: { nome: 'Cobrar o restante', quando: 'Para quando o site estiver pronto.', texto: 'Oi! O site de {negocio} está pronto. Falta a segunda parte, de {restante}, para concluir a entrega. Posso te mandar o Pix?' },
 };
-export function preencher(texto, c) {
+export const SEM_NOME = '[seu nome]';
+export function preencher(texto, c, eu = '') {
   const nota = c.nota && c.avaliacoes ? `com nota ${Number(c.nota).toLocaleString('pt-BR', { minimumFractionDigits: 1 })} em ${Number(c.avaliacoes).toLocaleString('pt-BR')} avaliações` : '';
-  const v = { negocio: c.nome, valor: reais(c.valor), entrada: reais(entrada(c)), restante: reais(c.valor - entrada(c)), mensalidade: `${reais(c.mensalidade)} por mês` };
+  const v = { eu: eu || SEM_NOME, negocio: c.nome, valor: reais(c.valor), entrada: reais(entrada(c)), restante: reais(c.valor - entrada(c)), mensalidade: `${reais(c.mensalidade)} por mês` };
   return (nota ? texto.replaceAll('{nota}', nota) : texto.replace(/,\s*\{nota\},?|\{nota\}/g, '')).replace(/\{(\w+)\}/g, (t, k) => v[k] ?? t);
 }
 // Toda situação em que dá para escrever tem uma mensagem recomendada.
