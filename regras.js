@@ -10,9 +10,8 @@ export const ORIGENS = { indicacao: 'Indicação', lista: 'Lista', visita: 'Visi
 export const PRAZOS = { chamei: [2], conversando: [1, 3], proposta: [1, 2, 4] };
 // Espera depois do último retorno, antes de encerrar.
 const ESPERA_FINAL = { chamei: 2, conversando: 3, proposta: 3 };
-// Pessoas novas para ligar por dia. Mensagem só vai para quem autorizou.
-export const LIGACOES_DIA = 15;
-export const TENTATIVAS_LIGACAO = 3;
+// Pessoas novas para chamar por dia. Limite para o WhatsApp não bloquear o número.
+export const NOVOS_DIA = 15;
 export const DIAS_ENTREGA = 7;
 export const HORARIO = [8, 19];
 export const META = { inicio: '2027-01-01', fim: '2027-01-31', alvo: 10, melhor: 15 };
@@ -71,18 +70,18 @@ const esperar = (hoje, dias) => pularDomingo(somar(hoje, dias));
 const comeco = (etapa, hoje) => ({ etapa, vez: 'dele', tentativas: 0, motivo: '', proximo: PRAZOS[etapa] ? esperar(hoje, PRAZOS[etapa][0]) : null });
 
 const ultimo = (c, ...tipos) => c.historico.findLastIndex((h) => tipos.includes(h.tipo));
-// Regra do WhatsApp: só chamar quem autorizou ou escreveu primeiro. Pedir para parar cancela a autorização.
+// Quem pediu para parar não recebe mais mensagem, até chamar de volta.
 export const autorizado = (c) => ultimo(c, 'autorizou', 'dele') > ultimo(c, 'parar');
 export const parou = (c) => ultimo(c, 'parar') > ultimo(c, 'autorizou', 'dele');
-export const precisaLigar = (c) => ['chamar', 'chamei'].includes(c.etapa) && !autorizado(c);
+// Ainda não recebeu a primeira mensagem nem autorizou.
+export const primeiroContato = (c) => c.etapa === 'chamar' && !autorizado(c);
 
 // Cada ação devolve o cliente mudado. O original não muda, e por isso dá para desfazer.
 export const ACOES = {
   autorizou: (c, { hoje, agora, meio = 'ligação' }) => ({ ...c, etapa: 'chamar', vez: 'dele', tentativas: 0, motivo: '', proximo: hoje, historico: anotar(c, 'autorizou', `Autorizou o WhatsApp, por ${meio}`, agora) }),
-  naoAtendeu: (c, { hoje, agora }) => ({ ...c, etapa: 'chamar', vez: 'dele', tentativas: c.tentativas + 1, proximo: esperar(hoje, 1), historico: anotar(c, 'naoAtendeu', 'Ligação: não atendeu', agora) }),
   // Mensagem enviada: primeiro contato, retorno ou resposta, conforme a etapa.
   enviei(c, { hoje, agora }) {
-    if (precisaLigar(c)) throw new Error('Esta pessoa ainda não autorizou o WhatsApp.');
+    if (parou(c)) throw new Error('Esta pessoa pediu para parar.');
     if (c.etapa === 'chamar') return { ...c, ...comeco('chamei', hoje), historico: anotar(c, 'novo', 'Primeira mensagem enviada', agora) };
     if (c.etapa === 'fechado') return { ...c, vez: 'dele', proximo: c.proximo > hoje ? c.proximo : esperar(hoje, 2), historico: anotar(c, 'resposta', 'Mensagem enviada', agora) };
     if (c.vez === 'minha') return { ...c, ...comeco(c.etapa, hoje), historico: anotar(c, 'resposta', 'Você respondeu', agora) };
@@ -114,27 +113,27 @@ export const PARAR = 'pediu para parar';
 export const dataBoa = (v) => /^20[2-9]\d-\d\d-\d\d$/.test(v ?? '');
 
 const venceu = (c, hoje) => !!c.proximo && c.proximo <= hoje;
-const chances = (c) => (c.etapa === 'chamar' ? TENTATIVAS_LIGACAO : PRAZOS[c.etapa]?.length ?? 0);
-// Ninguém some sozinho: depois do último retorno ou da terceira ligação, a pessoa decide.
-export const decidir = (c, hoje) => chances(c) > 0 && c.vez === 'dele' && c.tentativas >= chances(c) && venceu(c, hoje) && (c.etapa !== 'chamar' || !autorizado(c));
+const chances = (c) => PRAZOS[c.etapa]?.length ?? 0;
+// Ninguém some sozinho: depois do último retorno, a pessoa decide.
+export const decidir = (c, hoje) => chances(c) > 0 && c.vez === 'dele' && c.tentativas >= chances(c) && venceu(c, hoje);
 
 export function contarHoje(lista, hoje) {
-  const r = { ligacoes: 0, mensagens: 0 };
+  const r = { novos: 0, mensagens: 0 };
   for (const c of lista) {
     const tipos = c.historico.filter((h) => dataDe(new Date(h.quando)) === hoje).map((h) => h.tipo);
-    if (tipos.some((x) => ['autorizou', 'naoAtendeu', 'recusou'].includes(x))) r.ligacoes++;
+    if (tipos.includes('novo')) r.novos++;
     r.mensagens += tipos.filter((x) => x === 'novo' || x === 'retorno').length;
   }
   return r;
 }
 
-// Ordem da fila: quem espera você, quem autorizou, propostas, conversas e cobranças, retornos e, por fim, ligações.
+// Ordem da fila: quem espera você, quem autorizou, propostas, conversas e cobranças, retornos e, por fim, quem ainda não recebeu mensagem.
 export function fila(lista, hoje) {
-  const { ligacoes } = contarHoje(lista, hoje);
+  const { novos } = contarHoje(lista, hoje);
   const grupo = (c) => {
     if (c.vez === 'minha' && ['conversando', 'proposta', 'fechado'].includes(c.etapa)) return 0;
-    if (domingo(hoje) || (c.proximo && !venceu(c, hoje))) return -1;
-    if (precisaLigar(c)) return 5;
+    if (parou(c) || domingo(hoje) || (c.proximo && !venceu(c, hoje))) return -1;
+    if (primeiroContato(c)) return 5;
     if (c.etapa === 'chamar') return 1;
     return { proposta: 2, conversando: 3, fechado: 3, chamei: 4 }[c.etapa] ?? -1;
   };
@@ -142,8 +141,8 @@ export function fila(lista, hoje) {
   for (const c of lista) { const i = grupo(c); if (i >= 0) g[i].push(c); }
   for (const i of [0, 1, 2, 3, 4]) g[i].sort((a, b) => (a.proximo ?? '').localeCompare(b.proximo ?? ''));
   g[5].sort((a, b) => (b.origem === 'indicacao') - (a.origem === 'indicacao') || !!b.proximo - !!a.proximo || a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR'));
-  const ligar = g[5].slice(0, Math.max(0, LIGACOES_DIA - ligacoes));
-  return { itens: [...g.slice(0, 5).flat(), ...ligar], porTras: g[5].length - ligar.length };
+  const chamar = g[5].slice(0, Math.max(0, NOVOS_DIA - novos));
+  return { itens: [...g.slice(0, 5).flat(), ...chamar], porTras: g[5].length - chamar.length };
 }
 
 export function meta(lista, hoje) {
@@ -154,10 +153,10 @@ export function meta(lista, hoje) {
 }
 
 // ---------- mensagens ----------
-export const ROTEIRO = 'Oi, aqui quem fala é {eu}. Eu faço sites para empresas e queria te mostrar uma ideia para {negocio}. Posso te mandar pelo WhatsApp?';
 export const MODELOS = {
+  contato: { nome: 'Primeiro contato', quando: 'Para quem ainda não conversou com você.', texto: 'Olá, tudo bem? Meu nome é {eu} e faço sites profissionais para empresas. Tenho uma ideia de site para {negocio}, com seus serviços, fotos e um botão que leva o cliente direto para o seu WhatsApp.\n\nPosso te mostrar?\n\nSe não tiver interesse, é só me avisar que não escrevo mais.' },
   autorizado: { nome: 'Primeira mensagem', quando: 'Para quem autorizou na ligação ou na visita.', texto: 'Olá! Aqui é {eu}, falei com você sobre o site. Como combinamos, estou te chamando por aqui.\n\nA ideia é um site profissional para {negocio}, com seus serviços, fotos e um botão que leva o cliente direto para o seu WhatsApp.\n\nQuer que eu te mostre como ficaria?' },
-  indicacao: { nome: 'Primeira mensagem por indicação', quando: 'Para quem autorizou por meio de quem indicou.', texto: 'Olá, tudo bem? Meu nome é {eu} e trabalho com criação de sites profissionais para empresas. Quem me indicou disse que eu podia te chamar por aqui.\n\nPosso te mostrar uma ideia de site para {negocio}?\n\nSe não tiver interesse, é só me avisar que não escrevo mais.' },
+  indicacao: { nome: 'Primeira mensagem por indicação', quando: 'Para quem veio por indicação.', texto: 'Olá, tudo bem? Meu nome é {eu} e trabalho com criação de sites profissionais para empresas. Recebi a indicação do seu contato.\n\nPosso te mostrar uma ideia de site para {negocio}?\n\nSe não tiver interesse, é só me avisar que não escrevo mais.' },
   resposta: { nome: 'Resposta', quando: 'Para quem respondeu e quer conversar.', texto: 'Obrigado por responder! Para eu te apresentar uma ideia que combine com {negocio}, me conta duas coisas:\n\n1. Quais serviços você mais quer destacar?\n2. O que você espera do site: mais contatos, mostrar seu trabalho ou outra coisa?' },
   retorno: { nome: 'Retorno', quando: 'Para quem parou de responder.', texto: 'Olá! Retomando nossa conversa sobre o site para {negocio}. Ficou alguma dúvida que eu possa responder?\n\nSe não for o momento, sem problema, é só me avisar.' },
   proposta: { nome: 'Proposta', quando: 'Preço e condições.', texto: 'Olá! Segue a proposta para {negocio}:\n\n• Criação do site com design próprio, apresentando serviços, fotos, localização e botão de WhatsApp\n• Versão para celular e computador\n• Investimento: {valor}, sendo {entrada} para começar e {restante} na entrega\n• Mensalidade: {mensalidade}, com hospedagem e pequenas mudanças\n\nPodemos começar?' },
@@ -175,7 +174,10 @@ export function modeloPara(c) {
   if (['pago', 'nao'].includes(c.etapa)) return null;
   if (c.vez === 'minha') return c.etapa === 'proposta' ? 'fechamento' : 'resposta';
   if (c.etapa === 'fechado') return 'restante';
-  if (c.etapa === 'chamar') return c.historico.findLast((h) => h.tipo === 'autorizou')?.texto.endsWith('indicação') ? 'indicacao' : 'autorizado';
+  if (c.etapa === 'chamar') {
+    if (primeiroContato(c)) return c.origem === 'indicacao' ? 'indicacao' : 'contato';
+    return c.historico.findLast((h) => h.tipo === 'autorizou')?.texto.endsWith('indicação') ? 'indicacao' : 'autorizado';
+  }
   return 'retorno';
 }
 export const linkZap = (c, texto) => `https://wa.me/${c.telefone}${texto ? `?text=${encodeURIComponent(texto)}` : ''}`;

@@ -1,5 +1,5 @@
 // Acha empresas no OpenStreetMap, um mapa aberto e grátis. Só o estado, a cidade e o ramo saem daqui.
-import { telefone, chave } from './regras.js?v=8626cb412e';
+import { telefone, chave } from './regras.js?v=978716624e';
 
 export const RAMOS = {
   oficina: ['Oficina e pneus', '["shop"~"^(car_repair|tyres|car_parts|motorcycle_repair)$"]'],

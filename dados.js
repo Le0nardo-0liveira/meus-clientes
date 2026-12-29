@@ -1,6 +1,6 @@
 // Guarda e busca os clientes: no Supabase ou, na demonstração, só neste aparelho.
-import { SUPABASE_URL, SUPABASE_CHAVE } from './config.js?v=8626cb412e';
-import { exemplos, DIA } from './exemplos.js?v=8626cb412e';
+import { SUPABASE_URL, SUPABASE_CHAVE } from './config.js?v=978716624e';
+import { exemplos, DIA } from './exemplos.js?v=978716624e';
 
 // Com "?demo" no endereço, abre a demonstração mesmo com o banco ligado.
 export const demo = !(SUPABASE_URL && SUPABASE_CHAVE) || new URLSearchParams(location.search).has('demo');
@@ -13,7 +13,7 @@ export const agora = () => {
 const falha = (msg, codigo) => Object.assign(new Error(msg), { codigo });
 
 // ---------- demonstração ----------
-const GAVETA = 'meus-clientes-demo-7';
+const GAVETA = 'meus-clientes-demo-8';
 const local = {
   ler() { try { return JSON.parse(localStorage.getItem(GAVETA)); } catch { return null; } },
   gravar(d) { try { localStorage.setItem(GAVETA, JSON.stringify(d)); } catch { /* sem espaço ou janela privada: segue só na memória */ } },
@@ -38,7 +38,7 @@ const bancoDemo = {
 let ligacao = null;
 const conectar = () => (ligacao ??= new Promise((ok, ruim) => {
   const s = document.createElement('script');
-  s.src = new URL('./supabase.js?v=8626cb412e', import.meta.url);
+  s.src = new URL('./supabase.js?v=978716624e', import.meta.url);
   s.onload = () => ok(window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE, { auth: { storageKey: 'meus-clientes', detectSessionInUrl: false } }));
   s.onerror = () => { ligacao = null; ruim(falha('Sem conexão. Confira a internet e tente de novo.')); };
   document.head.append(s);

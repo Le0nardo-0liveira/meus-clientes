@@ -1,5 +1,5 @@
 // Clientes INVENTADOS, para a demonstração. Nenhum nome ou telefone é real.
-import { novo, ACOES, somar, MODELOS } from './regras.js?v=8626cb412e';
+import { novo, ACOES, somar, MODELOS } from './regras.js?v=978716624e';
 export const DIA = '2027-01-12';
 
 export function exemplos() {
@@ -23,7 +23,7 @@ export function exemplos() {
     faz(c('Festa & Cia Modelo', 'eventos', 'Porto Exemplo', 4.3, 155), ['enviei', 0]),
     faz(c('Doce Encontro Confeitaria', 'confeitaria', 'Exemplópolis', null, null, '', { origem: 'indicacao' }), ['autorizou', 0, { meio: 'indicação' }]),
     c('Buffet Castelinho Feliz', 'buffet infantil', 'Vila Modelo', 4.9, 702),
-    faz(c('Mecânica Ponto Certo', 'oficina', 'Exemplópolis', 4.8, 245), ['naoAtendeu', 1]),
+    faz(c('Mecânica Ponto Certo', 'oficina', 'Exemplópolis', 4.8, 245), ['enviei', 4]),
     c('Estética Flor de Lis', 'estética', 'Porto Exemplo', 4.6, 190, 'só Instagram'),
     c('Vidros Horizonte', 'vidraçaria', 'Vila Modelo', 5, 58),
     c('Salão Recanto das Festas', 'eventos', 'Exemplópolis', 4.5, 377),
