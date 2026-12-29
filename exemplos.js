@@ -1,12 +1,12 @@
 // Clientes INVENTADOS, para a demonstração. Nenhum nome ou telefone é real.
-import { novo, ACOES, somar, MODELOS } from './regras.js?v=8d5c62d53f';
+import { novo, ACOES, somar, MODELOS } from './regras.js?v=d07b50a5f7';
 export const DIA = '2027-01-12';
 
 export function exemplos() {
   let n = 0;
   const em = (dias, hora = 10) => { const hoje = somar(DIA, -dias); return { hoje, agora: new Date(`${hoje}T${String(hora).padStart(2, '0')}:00:00`) }; };
   const c = (nome, ramo, cidade, nota, avaliacoes, site = 'sem site', d = {}) => novo({ nome, ramo, cidade, nota, avaliacoes, site, origem: 'lista', telefone: `55619000000${String(++n).padStart(2, '0')}`, ordem: n, ...d });
-  const faz = (x, ...passos) => passos.reduce((y, [a, dias, extra]) => ACOES[a](y, { ...em(dias, 9 + (n % 7)), ...extra }), x);
+  const faz = (x, ...passos) => (passos[0][0] === 'enviei' ? [['autorizou', passos[0][1]], ...passos] : passos).reduce((y, [a, dias, extra]) => ACOES[a](y, { ...em(dias, 9 + (n % 7)), ...extra }), x);
   const clientes = [
     faz(c('Buffet Lua Cheia', 'buffet infantil', 'Exemplópolis', 4.8, 412), ['enviei', 4], ['respondeu', 0]),
     faz(c('Oficina Dois Irmãos', 'oficina', 'Vila Modelo', 4.9, 187), ['enviei', 6], ['respondeu', 5], ['proposta', 1]),
@@ -21,9 +21,9 @@ export function exemplos() {
     faz(c('Casa do Móvel Antigo', 'móveis', 'Vila Modelo', 4.7, 88), ['enviei', 0]),
     faz(c('Borracharia Estrela', 'oficina', 'Exemplópolis', 4.6, 61), ['enviei', 0]),
     faz(c('Festa & Cia Modelo', 'eventos', 'Porto Exemplo', 4.3, 155), ['enviei', 0]),
-    c('Doce Encontro Confeitaria', 'confeitaria', 'Exemplópolis', null, null, '', { origem: 'indicacao' }),
+    faz(c('Doce Encontro Confeitaria', 'confeitaria', 'Exemplópolis', null, null, '', { origem: 'indicacao' }), ['autorizou', 0, { meio: 'indicação' }]),
     c('Buffet Castelinho Feliz', 'buffet infantil', 'Vila Modelo', 4.9, 702),
-    c('Mecânica Ponto Certo', 'oficina', 'Exemplópolis', 4.8, 245),
+    faz(c('Mecânica Ponto Certo', 'oficina', 'Exemplópolis', 4.8, 245), ['naoAtendeu', 1]),
     c('Estética Flor de Lis', 'estética', 'Porto Exemplo', 4.6, 190, 'só Instagram'),
     c('Vidros Horizonte', 'vidraçaria', 'Vila Modelo', 5, 58),
     c('Salão Recanto das Festas', 'eventos', 'Exemplópolis', 4.5, 377),

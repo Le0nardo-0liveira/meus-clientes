@@ -1,6 +1,6 @@
 // Telas e cliques. As regras da venda estão em regras.js.
-import * as R from './regras.js?v=8d5c62d53f';
-import { banco, demo, agora } from './dados.js?v=8d5c62d53f';
+import * as R from './regras.js?v=d07b50a5f7';
+import { banco, demo, agora } from './dados.js?v=d07b50a5f7';
 
 const S = { clientes: [], ajustes: {}, logado: false, pronto: false, erro: '', foco: null, msg: {}, filtro: 'todos', busca: '' };
 const $ = (s, em = document) => em.querySelector(s);
@@ -35,9 +35,10 @@ const fatos = (c) => [c.nota && c.avaliacoes ? `Nota ${Number(c.nota).toLocaleSt
 function motivoFila(c) {
   const d = hoje();
   if (c.vez === 'minha') return ['Esperando sua resposta', 'forte'];
-  if (R.decidir(c, d)) return ['Sem resposta depois de todos os retornos', ''];
-  if (c.etapa === 'chamar') return ['Primeiro contato', ''];
-  if (c.etapa === 'fechado') return [c.proximo ? `Cobrar o restante: ${R.reais(c.valor - R.entrada(c))}` : 'Entrada paga', ''];
+  if (R.decidir(c, d)) return [c.etapa === 'chamar' ? 'Não atendeu nenhuma ligação' : 'Sem resposta depois de todos os retornos', ''];
+  if (R.precisaLigar(c)) return [c.tentativas ? `Ligar de novo, tentativa ${c.tentativas + 1}` : c.origem === 'indicacao' ? 'Indicação: pedir autorização' : 'Ligar e pedir autorização', ''];
+  if (c.etapa === 'chamar') return ['Autorizou: pode mandar', 'forte'];
+  if (c.etapa === 'fechado') return [c.proximo ? `Entrega: ${R.quando(c.proximo, d)}` : 'Entrada paga', c.proximo && c.proximo < d ? 'tarde' : ''];
   if (c.etapa === 'pago') return ['Pago', ''];
   if (c.etapa === 'nao') return [`Encerrado: ${c.motivo || 'sem motivo'}`, ''];
   const quando = c.proximo ? R.quando(c.proximo, d) : '';
@@ -50,26 +51,39 @@ function mensagem(c) {
   const salvo = S.ajustes.modelos?.[tipo], padrao = R.preencher(salvo ?? R.MODELOS[tipo].texto, c);
   return { tipo, padrao, aprovado: !!salvo, texto: S.msg[c.id]?.texto ?? padrao, aberto: !!S.msg[c.id]?.aberto };
 }
-function guardarMsg() { try { sessionStorage.setItem('mc-msg-2', JSON.stringify({ msg: S.msg, foco: S.foco })); } catch { /* segue na memória */ } }
+const GAVETA_MSG = demo ? 'mc-msg-demo-3' : 'mc-msg-3';
+function guardarMsg() {
+  for (const [id, m] of Object.entries(S.msg)) m.versao ??= achar(id)?.versao;
+  try { localStorage.setItem(GAVETA_MSG, JSON.stringify({ msg: S.msg, foco: S.foco })); } catch { /* segue na memória */ }
+}
+function limparMsg() { for (const [id, m] of Object.entries(S.msg)) if (!achar(id) || (m.versao && m.versao !== achar(id).versao)) delete S.msg[id]; }
 
 // O cartão de ação: o mesmo em Hoje e na página do cliente.
 function acao(c) {
   const b = (a, texto, extra = '') => html`<button class="botao ${extra}" data-a="${a}" data-id="${c.id}">${texto}</button>`;
-  if (R.decidir(c, hoje()) && !S.msg[c.id]) return html`<p class="explica">Você já cobrou ${c.tentativas} vezes. Quer encerrar ou tentar mais uma vez?</p>
-    <div class="acoes">${b('encerrar', 'Encerrar', 'principal')}${b('tentar', 'Tentar mais uma vez')}${b('respondeu', 'Respondeu')}</div>`;
+  const x = S.msg[c.id], ligar = R.precisaLigar(c);
+  if (R.decidir(c, hoje()) && !x) return html`<p class="explica">${c.etapa === 'chamar' ? `Você ligou ${c.tentativas} vezes.` : `Você já mandou ${c.tentativas} ${c.tentativas === 1 ? 'retorno' : 'retornos'}.`} Quer encerrar ou tentar mais uma vez?</p>
+    ${b('tentar', 'Tentar mais uma vez', 'principal')}<div class="acoes">${b('respondeu', 'Respondeu')}${b('encerrar', 'Encerrar')}</div>`;
   if (c.etapa === 'pago') return html`<p class="explica">Tudo pago: ${R.reais(c.valor)}. Mensalidade de ${R.reais(c.mensalidade)}.</p>`;
-  if (c.etapa === 'nao') return html`<div class="acoes">${b('respondeu', 'Voltou a falar comigo')}</div>`;
+  if (c.etapa === 'nao') return html`${R.parou(c) && html`<p class="explica">Pediu para parar. Só volte a falar se a pessoa chamar você.</p>`}<div class="acoes">${b('respondeu', 'Voltou a falar comigo')}</div>`;
+  if (ligar && x?.ligou) return html`<p class="pergunta">Pode mandar no WhatsApp?</p>${b('autorizou', 'Autorizou', 'principal')}
+    <div class="acoes">${x.ligou !== 'visita' && b('naoAtendeu', 'Não atendeu')}${b('naoQuis', 'Não quis')}${b('fechado', 'Voltar', 'simples')}</div>`;
+  if (ligar) return html`<div class="roteiro"><span>${c.origem === 'indicacao' ? 'Ligue, ou peça a quem indicou para perguntar' : 'O que dizer'}</span><q>${R.preencher(R.ROTEIRO, c)}</q></div>
+    ${c.telefone ? html`<a class="botao principal" data-a="ligar" data-id="${c.id}" href="${demo ? '#' : `tel:+${c.telefone}`}">${icone('fone')}Ligar: ${R.mostrarTelefone(c.telefone)}</a>` : html`<p class="explica">Falta o telefone. Preencha em Dados.</p>`}
+    <div class="acoes">${b('falei', c.origem === 'indicacao' ? 'Já autorizou' : 'Falei pessoalmente')}${b('amanha', 'Deixar para amanhã')}${b('naoQuis', 'Não chamar', 'simples')}</div>`;
+  if (c.etapa === 'fechado' && c.vez === 'dele' && !x?.tipo) return html`<p class="pergunta">O site está pronto?</p><p class="explica">Falta receber ${R.reais(c.valor - R.entrada(c))}.</p>${b('pronto', 'Sim, cobrar o restante', 'principal')}<div class="acoes">${b('aindaNao', 'Ainda não')}${b('pagou', `Recebi ${R.reais(c.valor - R.entrada(c))}`)}</div>`;
   const m = mensagem(c), prop = m.tipo === 'proposta';
   const outras = prop && c.etapa !== 'proposta' ? [b('cancelarProposta', 'Voltar')]
-    : c.etapa === 'chamar' ? [b('amanha', 'Deixar para amanhã'), b('naoQuis', 'Não chamar')]
+    : c.etapa === 'chamar' ? [b('respondeu', 'Já me escreveu'), b('naoQuis', 'Não quis')]
     : c.etapa === 'chamei' ? [b('respondeu', 'Respondeu'), b('naoQuis', 'Não quis')]
     : c.etapa === 'conversando' ? [b('proposta', 'Fazer proposta'), c.vez === 'dele' && b('respondeu', 'Respondeu'), b('naoQuis', 'Não quis')]
     : c.etapa === 'proposta' ? [b('fechou', 'Pagou a entrada'), c.vez === 'dele' && b('respondeu', 'Respondeu'), b('naoQuis', 'Não quis')]
-    : [b('pagou', `Recebi ${R.reais(c.valor - R.entrada(c))}`)];
+    : [b('pagou', `Recebi ${R.reais(c.valor - R.entrada(c))}`), c.vez === 'dele' && b('cancelarProposta', 'Voltar')];
   const zap = (classe, texto) => (c.telefone ? html`<a class="botao ${classe}" data-a="zap" data-id="${c.id}" href="${demo ? '#' : R.linkZap(c, m.texto)}" target="_blank" rel="noopener noreferrer">${icone('zap')}${texto}</a>` : html`<a class="botao ${classe}" href="#/cliente/${c.id}">Adicionar telefone</a>`);
+  if (m.aprovado && m.aberto) return html`<p class="pergunta">Enviou?</p><button class="botao principal" data-a="enviei" data-id="${c.id}">${icone('certo')}${prop ? 'Enviei a proposta' : 'Enviei'}</button>
+    <div class="acoes">${zap('', 'Abrir de novo')}${b('naoEnviei', 'Não enviei')}</div>`;
   return html`<label class="texto"><span>Mensagem recomendada: ${R.MODELOS[m.tipo].nome.toLowerCase()}</span><textarea id="msg-${c.id}" data-i="msg" data-id="${c.id}" rows="4" ${!m.aprovado && new Cru('readonly')}>${m.texto}</textarea></label>${m.aprovado && html`<p class="ajuda"><span ${m.texto !== m.padrao && new Cru('hidden')}>Toque no texto para editar.</span><button data-a="padrao" data-id="${c.id}" ${m.texto === m.padrao && new Cru('hidden')}>Voltar à recomendada</button></p>`}
     ${!m.aprovado ? html`<a class="botao principal" href="#/mensagens">Ler e aprovar este texto</a>`
-    : m.aberto ? html`<button class="botao principal" data-a="enviei" data-id="${c.id}">${icone('certo')}${prop ? 'Enviei a proposta' : 'Enviei'}</button>${zap('simples', 'Abrir de novo')}`
     : zap('principal', 'Abrir WhatsApp')}
     <div class="acoes">${outras}</div>`;
 }
@@ -82,14 +96,13 @@ function telaHoje() {
   const [mot, tom] = atual ? motivoFila(atual) : [];
   const vazio = !S.clientes.length ? html`<h2>Comece pela sua lista</h2><p>Importe seus contatos ou cadastre alguém. A primeira pessoa para chamar aparece aqui.</p><div class="acoes"><a class="botao principal" href="#/ajustes">Importar contatos</a><button class="botao" data-a="novo">Cadastrar alguém</button></div>`
     : R.domingo(d) ? html`<h2>Domingo é só para responder</h2><p>Ninguém está esperando você. A fila volta na segunda.</p>`
-    : n.total >= R.LIMITE_DIA ? html`<h2>Limite de hoje atingido</h2><p>Você mandou ${n.total} mensagens. Agora, só responda quem escrever. A fila volta amanhã.</p>`
-    : html`<h2>Fila de hoje terminada</h2><p>${n.novos >= R.LIMITE_NOVOS ? `Você chamou ${n.novos} pessoas novas.` : 'Não há mais ninguém para chamar. Que tal pedir uma indicação?'}</p><div class="acoes"><button class="botao" data-a="novo">Cadastrar alguém</button></div>`;
+    : html`<h2>Fila de hoje terminada</h2><p>${n.ligacoes >= R.LIGACOES_DIA ? `Você ligou para ${n.ligacoes} pessoas. Os próximos ficam para amanhã.` : 'Não há mais ninguém para hoje. Que tal pedir uma indicação?'}</p><div class="acoes"><button class="botao" data-a="novo">Cadastrar alguém</button></div>`;
   return html`<header class="topo"><div><h1>Hoje</h1><p>${R.formatar(d, { weekday: 'long', day: 'numeric' })}</p></div><button class="botao" data-a="quemRespondeu">Alguém respondeu</button></header>
     ${blocoMeta()}
     <div class="hoje"><section class="cartao agora" aria-label="Próxima pessoa">${atual ? html`<div class="chega" data-quem="${atual.id}"><p class="motivo ${tom}">${mot}</p>
       <h2><a href="#/cliente/${atual.id}">${atual.nome}</a></h2><p class="sub">${[sub(atual), ...fatos(atual)].filter(Boolean).join('. ')}</p>
-      ${fora && R.fria(atual) && html`<p class="aviso">Agora está fora do horário combinado, das ${R.HORARIO[0]}h às ${R.HORARIO[1]}h.</p>`}${acao(atual)}</div>` : html`<div class="vazio">${vazio}</div>`}</section>
-    <section class="depois"><header><h2>Depois</h2><p><b>${n.total} de ${R.LIMITE_DIA}</b> mensagens hoje</p></header>
+      ${fora && atual.vez === 'dele' && html`<p class="aviso">Fora do horário: chame das ${R.HORARIO[0]}h às ${R.HORARIO[1]}h.</p>`}${acao(atual)}</div>` : html`<div class="vazio">${vazio}</div>`}</section>
+    <section class="depois"><header><h2>Depois</h2><p><b>${n.ligacoes} de ${R.LIGACOES_DIA}</b> ligações hoje</p></header>
       ${resto.length ? html`<ul class="linhas">${resto.slice(0, 6).map((c) => { const [t, tm] = motivoFila(c); return html`<li><button data-a="focar" data-id="${c.id}"><span><b>${c.nome}</b><small class="${tm}">${t}</small></span>${icone('vai')}</button></li>`; })}</ul>${resto.length > 6 && html`<p class="nota">E mais ${resto.length - 6} na fila de hoje.</p>`}` : html`<p class="nota">Ninguém mais na fila.</p>`}</section></div>`;
 }
 
@@ -118,7 +131,7 @@ function telaCliente(id) {
   const i = R.CAMINHO.indexOf(c.etapa);
   const campo = (nome, rotulo, valor, extra = '') => html`<label class="campo"><span>${rotulo}</span><input name="${nome}" value="${valor}" autocomplete="off" ${new Cru(extra)}></label>`;
   return html`<a class="voltar" href="#/clientes">${icone('volta')}Clientes</a>
-    <header class="topo"><div><h1>${c.nome}</h1><p>${[sub(c), ...fatos(c)].filter(Boolean).join('. ')}</p></div>${c.telefone && html`<a class="botao" href="tel:+${c.telefone}">${icone('fone')}${R.mostrarTelefone(c.telefone)}</a>`}</header>
+    <header class="topo larga"><div><h1>${c.nome}</h1><p>${[sub(c), ...fatos(c)].filter(Boolean).join('. ')}</p></div>${c.telefone && !R.precisaLigar(c) && html`<a class="botao" href="tel:+${c.telefone}">${icone('fone')}${R.mostrarTelefone(c.telefone)}</a>`}</header>
     <div class="hoje"><div>
       <section class="cartao" aria-label="Próximo passo"><p class="motivo ${motivoFila(c)[1]}">${motivoFila(c)[0]}</p>${acao(c)}</section>
       <section class="cartao"><h2>Anotações e histórico</h2>
@@ -127,8 +140,8 @@ function telaCliente(id) {
         <ol class="historia">${[...c.historico].reverse().map((h) => html`<li><small>${R.formatar(R.dataDe(new Date(h.quando)))}</small><p>${{ ligacao: 'Ligação: ', visita: 'Visita: ' }[h.tipo]}${h.texto}</p></li>`)}</ol>${!c.historico.length && html`<p class="nota">Nada registrado ainda.</p>`}</section></div>
     <div><section class="cartao"><h2>Etapa</h2>
         <div class="trilho" aria-hidden="true">${R.CAMINHO.map((_, k) => html`<i class="${k <= i ? 'cheia' : ''}"></i>`)}</div>
-        <label class="campo"><span>${i >= 0 ? `${i + 1} de 6` : 'Fora do caminho'}</span><select data-c="etapa" data-id="${c.id}">${Object.entries(R.ETAPAS).map(([k, t]) => html`<option value="${k}" ${k === c.etapa && new Cru('selected')}>${t}</option>`)}</select></label>
-        ${!['pago', 'nao'].includes(c.etapa) && html`<label class="campo"><span>${c.etapa === 'fechado' ? 'Cobrar o restante em' : 'Próximo contato em'}</span><input type="date" data-c="proximo" data-id="${c.id}" value="${c.proximo ?? ''}"></label>`}</section>
+        <label class="campo"><span>${i >= 0 ? `${i + 1} de 6` : 'Fora do caminho'}</span><select id="etapa" aria-label="Etapa" data-c="etapa" data-id="${c.id}">${Object.entries(R.ETAPAS).map(([k, t]) => html`<option value="${k}" ${k === c.etapa && new Cru('selected')}>${t}</option>`)}</select></label>
+        ${!['pago', 'nao'].includes(c.etapa) && html`<label class="campo"><span>${c.etapa === 'fechado' ? 'Entrega prevista' : 'Próximo contato em'}</span><input id="proximo" type="date" data-c="proximo" data-id="${c.id}" value="${c.proximo ?? ''}"></label>`}</section>
       <form class="cartao dados" data-f="dados" data-id="${c.id}"><h2>Dados</h2>${campo('nome', 'Negócio', c.nome, 'required maxlength="80"')}${campo('telefone', 'Telefone', R.mostrarTelefone(c.telefone), 'type="tel" inputmode="tel"')}
         <div class="par">${campo('ramo', 'Ramo', c.ramo, 'maxlength="60"')}${campo('cidade', 'Cidade', c.cidade, 'maxlength="60"')}</div>
         <div class="par">${campo('valor', 'Valor do site', R.reais(c.valor), 'inputmode="decimal"')}${campo('mensalidade', 'Mensalidade', R.reais(c.mensalidade), 'inputmode="decimal"')}</div>
@@ -162,25 +175,36 @@ const rota = () => location.hash.replace(/^#\/?/, '').split('/');
 let ultimaRota = null, ultimaPessoa = null;
 function desenhar() {
   const [t = '', id] = rota(), nome = ['clientes', 'cliente', 'ajustes', 'mensagens'].includes(t) ? t : 'hoje', chave = `${nome}/${id ?? ''}`;
-  const ativo = document.activeElement?.id, sel = document.activeElement?.selectionStart;
+  const el0 = document.activeElement, ativo = el0?.id, sel = el0?.selectionStart, acao0 = el0?.dataset?.a, noCartao = !!el0?.closest?.('.cartao');
+  const rascunhos = ultimaRota === chave ? lerRascunhos() : [];
   if (S.pronto && !S.logado) { $('#moldura').innerHTML = telaEntrar().s; return; }
   const corpo = S.erro ? html`<div class="vazio"><h1>Não deu para abrir</h1><p>${S.erro}</p><button class="botao principal" data-a="tentarDeNovo">Tentar de novo</button></div>`
     : !S.pronto ? html`<div class="esqueleto" role="status"><span class="so-leitor">Abrindo</span><i></i><i></i><i></i></div>`
     : { hoje: telaHoje, clientes: telaClientes, cliente: () => telaCliente(id), ajustes: telaAjustes, mensagens: telaMensagens }[nome]();
   const aba = (h, t2, ic, on) => html`<a href="#/${h}" ${on && new Cru('aria-current="page"')}>${icone(ic)}<span>${t2}</span></a>`;
+  const antes = $('.chega')?.innerHTML;
   $('#moldura').innerHTML = html`${demo && html`<p class="faixa">Demonstração com clientes inventados</p>`}
     <div class="casa"><nav class="menu" aria-label="Principal"><strong>Meus Clientes</strong>${aba('hoje', 'Hoje', 'hoje', nome === 'hoje')}${aba('clientes', 'Clientes', 'gente', ['clientes', 'cliente'].includes(nome))}${aba('ajustes', 'Ajustes', 'ajustes', ['ajustes', 'mensagens'].includes(nome))}<button data-a="novo">${icone('mais')}<span>Novo</span></button></nav>
     <main id="tela" tabindex="-1">${corpo}</main></div>`.s;
   document.title = `${{ hoje: 'Hoje', clientes: 'Clientes', cliente: achar(id)?.nome ?? 'Cliente', ajustes: 'Ajustes', mensagens: 'Mensagens' }[nome]} | Meus Clientes`;
-  if (ultimaRota !== chave) { scrollTo(0, 0); if (ultimaRota !== null) $('#tela').focus({ preventScroll: true }); ultimaRota = chave; } else if (ativo) {
+  if (ultimaRota !== chave) { scrollTo(0, 0); if (ultimaRota !== null) $('#tela').focus({ preventScroll: true }); ultimaRota = chave; } else if (acao0 && !ativo) {
+    const igual = [...document.querySelectorAll(`[data-a="${acao0}"]`)].find((b) => b.dataset.id === el0.dataset.id && b.dataset.v === el0.dataset.v);
+    (igual ?? (noCartao ? $('.cartao .principal') : null))?.focus({ preventScroll: true });
+  } else if (ativo) {
     const el = document.getElementById(ativo); el?.focus({ preventScroll: true });
     if (el && sel != null && el.setSelectionRange && el.type !== 'date') try { el.setSelectionRange(sel, sel); } catch { /* campo sem cursor */ }
   }
+  for (const [f, n, v] of rascunhos) { const e = document.querySelector(`form[data-f="${f.f}"][data-id="${f.id}"]`)?.elements[n]; if (e) e.value = v; }
+  if (antes !== undefined && antes !== $('.chega')?.innerHTML) trocouEm = Date.now();
   const quem = $('.chega')?.dataset.quem;
   if (quem && ultimaPessoa && quem !== ultimaPessoa) $('.chega').classList.add('entra');
   ultimaPessoa = quem ?? ultimaPessoa;
   document.querySelectorAll('textarea').forEach(crescer);
 }
+// Depois que o cartão muda, um segundo toque rápido não pode agir na pessoa seguinte.
+let trocouEm = 0;
+let semRascunho = null;
+const lerRascunhos = () => [...document.querySelectorAll('#tela form[data-f][data-id]')].filter((f) => f !== semRascunho).flatMap((f) => [...f.elements].filter((e) => e.name && e.matches('input, textarea') && e.value !== e.defaultValue).map((e) => [{ f: f.dataset.f, id: f.dataset.id }, e.name, e.value]));
 const crescer = (t) => { if (CSS.supports('field-sizing', 'content')) return; t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 2}px`; };
 
 // ---------- avisos e janelas ----------
@@ -206,10 +230,12 @@ function janelaNovo() {
     <label class="campo"><span>Ramo, se souber</span><input name="ramo" maxlength="60" autocomplete="off"></label><p class="erro" role="alert" hidden></p><button class="botao principal">Salvar cliente</button></form>`);
 }
 function janelaRespondeu(busca = '') {
-  const l = S.clientes.filter((c) => c.vez === 'dele' && ['chamei', 'conversando', 'proposta', 'fechado', 'nao'].includes(c.etapa) && combina(c, busca)).sort((a, b) => (a.etapa === 'nao') - (b.etapa === 'nao') || (b.historico.at(-1)?.quando ?? '').localeCompare(a.historico.at(-1)?.quando ?? ''));
+  // Quem ainda não foi chamado só aparece na busca, para a lista não começar com 200 nomes.
+  const l = S.clientes.filter((c) => c.vez === 'dele' && [...(busca.trim() ? ['chamar'] : []), 'chamei', 'conversando', 'proposta', 'fechado', 'nao'].includes(c.etapa) && combina(c, busca)).sort((a, b) => (a.etapa === 'nao') - (b.etapa === 'nao') || (b.historico.at(-1)?.quando ?? '').localeCompare(a.historico.at(-1)?.quando ?? ''));
   return html`<ul class="linhas">${l.slice(0, 30).map((c) => html`<li><button data-a="respondeu" data-id="${c.id}"><span><b>${c.nome}</b><small>${R.ETAPAS[c.etapa]}</small></span>${icone('vai')}</button></li>`)}</ul>${!l.length && html`<p class="nota">Ninguém encontrado.</p>`}`;
 }
-const MOTIVOS = ['sem interesse', 'achou caro', 'já tem site', 'pediu para parar'];
+const MOTIVOS = ['sem interesse', 'achou caro', 'já tem site', R.PARAR];
+const MOTIVOS_LIGACAO = ['sem interesse', 'já tem site', 'número errado', 'sem WhatsApp', 'não combina', R.PARAR];
 
 // Comemoração curta: marcas azuis que sobem e somem.
 function comemorar() {
@@ -224,33 +250,42 @@ function comemorar() {
 }
 
 // ---------- mudar ----------
-// A tela muda na hora. Se o banco recusar, volta como estava.
+// A tela muda na hora. As gravações do mesmo cliente vão uma de cada vez. Se o banco recusar, tudo volta como estava, inclusive o texto.
+let mudancas = 0, gravando = 0;
+const ultimaGravacao = new Map();
+const trocar = (id, f) => { const i = S.clientes.findIndex((c) => c.id === id); if (i >= 0) S.clientes[i] = f(S.clientes[i]); };
 async function mudar(c, novoC, texto) {
-  const i = S.clientes.indexOf(c);
-  S.clientes[i] = novoC; delete S.msg[c.id]; if (S.foco === c.id) S.foco = null; guardarMsg(); desenhar();
+  const msg = S.msg[c.id], foco = S.foco;
+  trocar(c.id, () => novoC); delete S.msg[c.id]; if (S.foco === c.id) S.foco = null; mudancas++; gravando++; guardarMsg(); desenhar();
+  const tarefa = (ultimaGravacao.get(c.id) ?? Promise.resolve()).then(() => banco.salvar({ ...novoC, versao: achar(c.id)?.versao ?? novoC.versao }));
+  ultimaGravacao.set(c.id, tarefa.catch(() => {}));
   try {
-    const salvo = await banco.salvar(novoC), k = S.clientes.indexOf(novoC);
-    if (k >= 0) S.clientes[k] = salvo;
+    const salvo = await tarefa; gravando--;
+    trocar(c.id, (at) => (at === novoC ? salvo : { ...at, versao: salvo.versao }));
     if (texto) avisar(texto, async () => { const at = achar(c.id); if (at) await mudar(at, { ...c, versao: at.versao }); });
     return salvo;
   } catch (e) {
-    const k = S.clientes.indexOf(novoC); if (k >= 0) S.clientes[k] = c;
+    gravando--;
+    if (achar(c.id) === novoC) { trocar(c.id, () => c); if (msg) S.msg[c.id] = msg; S.foco = foco; }
     if (e.codigo === 'versao') await recarregar().catch(() => {});
     if (e.codigo === 'login') S.logado = false;
-    desenhar(); avisar(e.message); return null;
+    guardarMsg(); desenhar(); avisar(e.message); return null;
   }
 }
 const agir = (nome, id, texto, extra = {}) => { const c = achar(id); return c && mudar(c, R.ACOES[nome](c, { ...ctx(), ...extra }), typeof texto === 'function' ? texto(c) : texto); };
 const dia = (c) => (c?.proximo ? R.quando(c.proximo, hoje()) : '');
 
+// Se algo mudou aqui enquanto a lista vinha do banco, ela já chegou velha: fica a daqui.
 async function recarregar() {
-  const d = await banco.carregar(); S.clientes = d.clientes; S.ajustes = d.ajustes;
-  const sumidos = [];
-  for (const c of S.clientes.filter((x) => R.semResposta(x, hoje()))) {
-    try { const n = await banco.salvar(R.ACOES.naoQuis(c, { ...ctx(), motivo: 'sem resposta' })); S.clientes[S.clientes.indexOf(c)] = n; sumidos.push(n); } catch { /* tenta de novo na próxima vez */ }
-  }
-  if (sumidos.length) avisar(`${sumidos.length === 1 ? `${sumidos[0].nome} não respondeu e foi encerrado` : `${sumidos.length} clientes não responderam e foram encerrados`}.`);
+  if (gravando) return;
+  const n = mudancas, d = await banco.carregar();
+  if (n !== mudancas) return;
+  S.clientes = d.clientes; S.ajustes = d.ajustes; limparMsg();
 }
+// Lê os ajustes do banco antes de gravar, para um aparelho não apagar o que o outro aprovou.
+async function mudarAjustes(f) { const a = f(await banco.lerAjustes()); await banco.salvarAjustes(a); S.ajustes = a; }
+const bloqueado = (tel) => !!tel && (S.ajustes.bloqueados ?? []).includes(R.chave(tel));
+
 async function abrirTudo() {
   S.erro = '';
   try { S.logado = (await banco.iniciar()).logado; if (S.logado) await recarregar(); } catch (e) { if (e.codigo === 'login') S.logado = false; else S.erro = e.message; }
@@ -266,7 +301,7 @@ const CLIQUES = {
   zap(id, el, e) {
     const c = achar(id), m = mensagem(c);
     S.msg[id] = { ...S.msg[id], tipo: m.tipo, texto: m.texto, aberto: true }; S.foco = id; guardarMsg();
-    if (demo) { e.preventDefault(); avisar('Na demonstração, o WhatsApp não abre. Toque em “Enviei” para continuar.'); }
+    if (demo) { e.preventDefault(); avisar('Na demonstração, o WhatsApp não abre.'); }
     setTimeout(desenhar, 0);
   },
   async enviei(id) {
@@ -275,7 +310,15 @@ const CLIQUES = {
     await mudar(c, n, `${c.nome}: ${prop ? 'proposta enviada' : 'marcado'}.${n.proximo ? ` Retorno: ${dia(n)}.` : ''}`);
   },
   async respondeu(id) { $('#janela').close(); await agir('respondeu', id, (c) => `${c.nome} está esperando sua resposta.`); S.foco = id; guardarMsg(); if (rota()[0] !== 'cliente') { if (['', 'hoje'].includes(rota()[0])) desenhar(); else location.hash = '#/hoje'; } },
-  tentar: (id) => { S.msg[id] = { tipo: 'retorno' }; desenhar(); },
+  ligar(id, el, e) { S.msg[id] = { ligou: 'ligação' }; S.foco = id; guardarMsg(); if (demo) { e.preventDefault(); avisar('Na demonstração, o telefone não liga.'); } setTimeout(desenhar, 0); },
+  falei: (id) => { const c = achar(id); if (c.origem === 'indicacao') return CLIQUES.autorizou(id, null, null, 'indicação'); S.msg[id] = { ligou: 'visita' }; S.foco = id; guardarMsg(); desenhar(); },
+  async autorizou(id, el, e, meio = S.msg[id]?.ligou ?? 'ligação') { if (await agir('autorizou', id, (c) => `${c.nome} autorizou. Mande a mensagem agora.`, { meio })) { S.foco = id; guardarMsg(); desenhar(); } },
+  naoAtendeu: (id) => agir('naoAtendeu', id, (c) => `${c.nome} volta no próximo dia útil.`),
+  fechado: (id) => { delete S.msg[id]; guardarMsg(); desenhar(); },
+  naoEnviei: (id) => { S.msg[id] = { ...S.msg[id], aberto: false }; guardarMsg(); desenhar(); },
+  pronto: (id) => { S.msg[id] = { tipo: 'restante' }; S.foco = id; guardarMsg(); desenhar(); },
+  aindaNao: (id) => { const data = R.pularDomingo(R.somar(hoje(), 3)); agir('adiar', id, (c) => `Entrega de ${c.nome}: ${R.quando(data, hoje())}.`, { data }); },
+  tentar: (id) => { S.msg[id] = achar(id).etapa === 'chamar' ? { tentar: true } : { tipo: 'retorno' }; S.foco = id; guardarMsg(); desenhar(); },
   encerrar: (id) => agir('naoQuis', id, (c) => `${c.nome} encerrado.`, { motivo: 'sem resposta' }),
   proposta: (id) => { S.msg[id] = { tipo: 'proposta' }; S.foco = id; guardarMsg(); desenhar(); },
   padrao(id) { const { tipo, aberto } = S.msg[id] ?? {}; S.msg[id] = { tipo, aberto }; guardarMsg(); desenhar(); document.getElementById(`msg-${id}`)?.focus(); },
@@ -283,29 +326,32 @@ const CLIQUES = {
   cancelarProposta: (id) => { delete S.msg[id]; guardarMsg(); desenhar(); },
   amanha: (id) => { const data = R.pularDomingo(R.somar(hoje(), 1)); agir('adiar', id, (c) => `${c.nome} ficou para ${R.quando(data, hoje())}.`, { data }); },
   pagou: (id) => agir('pagou', id, (c) => `${c.nome} pagou tudo.`),
-  naoQuis: (id) => janela(achar(id).etapa === 'chamar' ? 'Por que não chamar?' : 'Por que não quis?', html`<div class="motivos">${(achar(id).etapa === 'chamar' ? ['já tem site', 'negócio fechou', 'não combina'] : MOTIVOS).map((m) => html`<button class="botao" data-a="motivo" data-id="${id}" data-v="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`)}</div>`),
-  motivo: (id, el) => { $('#janela').close(); agir('naoQuis', id, (c) => `${c.nome} encerrado.`, { motivo: el.dataset.v }); },
+  naoQuis: (id) => janela(R.precisaLigar(achar(id)) && !S.msg[id]?.ligou ? 'Por que não chamar?' : 'Por que não quis?', html`<div class="motivos">${(R.precisaLigar(achar(id)) ? MOTIVOS_LIGACAO : MOTIVOS).map((m) => html`<button class="botao" data-a="motivo" data-id="${id}" data-v="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`)}</div>`),
+  motivo: (id, el) => { $('#janela').close(); agir('naoQuis', id, (c) => `${c.nome} encerrado.`, { motivo: el.dataset.v, ligou: !!S.msg[id]?.ligou }); },
   fechou(id) {
     const c = achar(id);
-    janela(`${c.nome} pagou a entrada`, html`<form data-f="fechou" data-id="${id}"><div class="par"><label class="campo"><span>Valor do site</span><input name="valor" inputmode="decimal" value="${R.reais(c.valor)}" data-i="entrada" required></label><label class="campo"><span>Mensalidade</span><input name="mensalidade" inputmode="decimal" value="${R.reais(c.mensalidade)}"></label></div><p class="erro" role="alert" hidden></p><button class="botao principal">Recebi ${R.reais(R.entrada(c))}</button></form>`);
+    janela(`${c.nome} pagou a entrada`, html`<form data-f="fechou" data-id="${id}"><div class="par"><label class="campo"><span>Valor do site</span><input name="valor" inputmode="decimal" value="${R.reais(c.valor)}" data-i="entrada" required></label><label class="campo"><span>Mensalidade</span><input name="mensalidade" inputmode="decimal" value="${R.reais(c.mensalidade)}"></label></div><label class="campo"><span>Entrega prevista</span><input name="entrega" type="date" value="${R.pularDomingo(R.somar(hoje(), R.DIAS_ENTREGA))}"></label><p class="erro" role="alert" hidden></p><button class="botao principal">Recebi ${R.reais(R.entrada(c))}</button></form>`);
   },
   quemRespondeu: () => { janela('Quem respondeu?', html`<label class="busca">${icone('busca')}<span class="so-leitor">Buscar pelo nome</span><input type="search" data-i="respondeu" placeholder="Buscar pelo nome" autocomplete="off"></label><div id="respondeu">${janelaRespondeu()}</div>`); },
   excluir: (id) => janela(`Apagar ${achar(id).nome}?`, html`<p class="explica">O cliente e o histórico somem de vez. Se ele só não quis comprar, use a etapa “Não quis”.</p><div class="acoes"><button class="botao" data-a="fecharJanela">Manter</button><button class="botao perigo" data-a="excluirSim" data-id="${id}">Apagar cliente</button></div>`),
-  async excluirSim(id) { const c = achar(id); try { await banco.excluir(id); S.clientes = S.clientes.filter((x) => x.id !== id); $('#janela').close(); location.hash = '#/clientes'; avisar(`${c.nome} foi apagado.`); } catch (e) { $('#janela').close(); avisar(e.message); } },
+  async excluirSim(id) { const c = achar(id); try { if (R.parou(c) && c.telefone) await mudarAjustes((a) => ({ ...a, bloqueados: [...new Set([...(a.bloqueados ?? []), R.chave(c.telefone)])] })); await banco.excluir(id); mudancas++; S.clientes = S.clientes.filter((x) => x.id !== id); $('#janela').close(); location.hash = '#/clientes'; avisar(`${c.nome} foi apagado.`); } catch (e) { $('#janela').close(); avisar(e.message); } },
   baixar() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ clientes: S.clientes, ajustes: S.ajustes }, null, 1)], { type: 'application/json' }));
     a.download = `meus-clientes-${hoje()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); avisar('Cópia baixada.');
   },
   async importarSim() {
     const l = S.importar; S.importar = null;
-    try { S.clientes.push(...await banco.salvarVarios(l)); $('#janela').close(); location.hash = '#/hoje'; desenhar(); avisar(l.length === 1 ? '1 contato importado.' : `${l.length} contatos importados.`); } catch (e) { $('#janela').close(); avisar(e.message); }
+    try { S.clientes.push(...await banco.salvarVarios(l)); mudancas++; $('#janela').close(); location.hash = '#/hoje'; desenhar(); avisar(l.length === 1 ? '1 contato importado.' : `${l.length} contatos importados.`); } catch (e) { $('#janela').close(); avisar(e.message); }
   },
   async recomecar() { await banco.recomecar(); S.msg = {}; S.foco = null; guardarMsg(); await recarregar(); location.hash = '#/hoje'; desenhar(); },
-  async sair() { await banco.sair(); Object.assign(S, { logado: false, clientes: [], ajustes: {}, msg: {}, foco: null }); guardarMsg(); desenhar(); },
+  async sair() { await banco.sair(); Object.assign(S, { logado: false, clientes: [], ajustes: {}, msg: {}, foco: null }); try { localStorage.removeItem(GAVETA_MSG); } catch { /* nada guardado */ } desenhar(); },
 };
 document.addEventListener('click', (e) => {
   if (e.target === $('#janela')) return $('#janela').close();
-  const el = e.target.closest('[data-a]'); if (el) CLIQUES[el.dataset.a]?.(el.dataset.id, el, e);
+  if (e.target.closest('.pular')) { e.preventDefault(); return $('#tela').focus(); }
+  const el = e.target.closest('[data-a]');
+  if (el?.closest('.agora') && Date.now() - trocouEm < 500) return e.preventDefault();
+  if (el) CLIQUES[el.dataset.a]?.(el.dataset.id, el, e);
 });
 
 document.addEventListener('input', (e) => {
@@ -327,17 +373,20 @@ document.addEventListener('change', async (e) => {
   if (el.dataset.c === 'etapa') {
     if (el.value === 'fechado') { el.value = c.etapa; CLIQUES.fechou(c.id); } else if (el.value === 'nao') { el.value = c.etapa; CLIQUES.naoQuis(c.id); } else await agir('mover', c.id, `${c.nome} passou para ${R.ETAPAS[el.value]}.`, { etapa: el.value });
   }
-  if (el.dataset.c === 'proximo') await agir('adiar', c.id, `Data de ${c.nome} salva.`, { data: el.value });
+  if (el.dataset.c === 'proximo' && !R.dataBoa(el.value)) {
+    if (document.activeElement !== el || !el.value) { el.value = c.proximo ?? ''; avisar('Escolha uma data. Sem data, a pessoa some da sua fila.'); }
+  } else if (el.dataset.c === 'proximo') await agir('adiar', c.id, `Data de ${c.nome} salva.`, { data: el.value });
   if (el.dataset.c === 'importar' && el.files[0]) {
     try {
       const t = await el.files[0].text(); let r;
       if (/^\s*[{[]/.test(t)) {
         const j = JSON.parse(t), l = (j.clientes ?? j).filter((x) => x?.nome), rep = l.filter((x) => achar(x.id) || R.repetido(S.clientes, x.telefone));
-        r = { entram: l.filter((x) => !rep.includes(x)).map((x) => ({ ...R.novo(x), versao: undefined })), repetidos: rep.map((x) => x.nome), invalidos: [] };
-      } else r = R.prepararImportacao(R.lerCsv(t), S.clientes);
+        const pararam = l.filter((x) => !rep.includes(x) && bloqueado(x.telefone));
+        r = { entram: l.filter((x) => !rep.includes(x) && !pararam.includes(x)).map((x) => ({ ...R.novo(x), versao: undefined })), repetidos: rep.map((x) => x.nome), invalidos: [], pararam };
+      } else r = R.prepararImportacao(R.lerCsv(t), S.clientes, S.ajustes.bloqueados);
       S.importar = r.entram;
       const n = r.entram.length;
-      janela('Importar contatos', html`<p class="explica">${n ? `${n} ${n === 1 ? 'contato novo entra' : 'contatos novos entram'} em “A chamar”.` : 'Nenhum contato novo neste arquivo.'}${r.repetidos.length > 0 && ` ${r.repetidos.length} já ${r.repetidos.length === 1 ? 'existe e fica' : 'existem e ficam'} de fora.`}${r.invalidos.length > 0 && ` ${r.invalidos.length} sem telefone válido: ${r.invalidos.slice(0, 5).join(', ')}.`}</p><div class="acoes">${n > 0 && html`<button class="botao principal" data-a="importarSim">Importar ${n}</button>`}<button class="botao" data-a="fecharJanela">${n ? 'Cancelar' : 'Fechar'}</button></div>`);
+      janela('Importar contatos', html`<p class="explica">${n ? `${n} ${n === 1 ? 'contato novo entra' : 'contatos novos entram'} em “A chamar”.` : 'Nenhum contato novo neste arquivo.'}${r.repetidos.length > 0 && ` ${r.repetidos.length} já ${r.repetidos.length === 1 ? 'existe e fica' : 'existem e ficam'} de fora.`}${r.pararam.length > 0 && ` ${r.pararam.length} pediram para parar e ficam de fora.`}${r.invalidos.length > 0 && ` ${r.invalidos.length} sem telefone válido: ${r.invalidos.slice(0, 5).join(', ')}.`}</p><div class="acoes">${n > 0 && html`<button class="botao principal" data-a="importarSim">Importar ${n}</button>`}<button class="botao" data-a="fecharJanela">${n ? 'Cancelar' : 'Fechar'}</button></div>`);
     } catch { avisar('Não consegui ler esse arquivo. Use a lista em CSV ou uma cópia baixada daqui.'); }
     el.value = '';
   }
@@ -350,14 +399,16 @@ const FORMULARIOS = {
     if (!nome) throw new Error('Escreva o nome do negócio.');
     if (!tel) throw new Error('Confira o telefone: DDD e número, como (61) 90000-0000.');
     if (r) throw new Error(`${r.nome} já tem esse telefone, na etapa ${R.ETAPAS[r.etapa]}.`);
-    S.clientes.push(await banco.salvar(R.novo({ nome, telefone: tel, origem: d.origem, ramo: d.ramo.trim() })));
+    if (bloqueado(tel)) throw new Error('Essa pessoa pediu para parar. Não chame de novo.');
+    mudancas++; S.clientes.push(await banco.salvar(R.novo({ nome, telefone: tel, origem: d.origem, ramo: d.ramo.trim() })));
     $('#janela').close(); desenhar(); avisar(`${nome} entrou em “A chamar”.`);
   },
   async dados(f, d) {
-    const c = achar(f.dataset.id), tel = d.telefone.trim() ? R.telefone(d.telefone) : '', valor = R.lerReais(d.valor), mensalidade = R.lerReais(d.mensalidade);
+    const c = achar(f.dataset.id), tel = d.telefone.trim() ? R.telefone(d.telefone) : '', valor = d.valor.trim() ? R.lerReais(d.valor) : c.valor, mensalidade = d.mensalidade.trim() ? R.lerReais(d.mensalidade) : c.mensalidade;
     if (tel === null) throw new Error('Confira o telefone: DDD e número, como (61) 90000-0000.');
     const r = R.repetido(S.clientes, tel, c.id); if (r) throw new Error(`${r.nome} já tem esse telefone.`);
-    if (valor === null || mensalidade === null) throw new Error('Escreva os valores só com números, como 1.500.');
+    if (bloqueado(tel) && tel !== c.telefone) throw new Error('Esse telefone é de alguém que pediu para parar.');
+    if (!valor || mensalidade === null) throw new Error('Escreva os valores só com números, como 1.500.');
     await mudar(c, { ...c, nome: d.nome.trim() || c.nome, telefone: tel, ramo: d.ramo.trim(), cidade: d.cidade.trim(), origem: d.origem, valor, mensalidade }, 'Dados salvos.');
   },
   async fechou(f, d) {
@@ -365,30 +416,31 @@ const FORMULARIOS = {
     if (!valor || mensalidade === null) throw new Error('Escreva os valores só com números, como 1.500.');
     const antes = achar(f.dataset.id);
     $('#janela').close();
-    if (await agir('fechou', f.dataset.id, null, { valor, mensalidade })) { const m = R.meta(S.clientes, hoje()); comemorar(); avisar(`${achar(f.dataset.id).nome} fechou! ${m.feitos} de ${m.alvo} em janeiro.`, () => { const at = achar(antes.id); mudar(at, { ...antes, versao: at.versao }); }); $('.marcas .cheia:nth-last-child(1 of .cheia)')?.classList.add('nova'); }
+    if (await agir('fechou', f.dataset.id, null, { valor, mensalidade, entrega: d.entrega })) { const m = R.meta(S.clientes, hoje()); comemorar(); avisar(`${achar(f.dataset.id).nome} fechou! ${m.feitos} de ${m.alvo} em janeiro.`, () => { const at = achar(antes.id); mudar(at, { ...antes, versao: at.versao }); }); $('.marcas .cheia:nth-last-child(1 of .cheia)')?.classList.add('nova'); }
   },
-  async anotar(f, d, tipo) { const texto = d.texto.trim(); if (!texto) return; $('#nota-nova').value = ''; await agir('registrar', f.dataset.id, 'Anotação salva.', { tipo, texto }); },
+  async anotar(f, d, tipo) { const texto = d.texto.trim(); if (!texto) return; if (!await agir('registrar', f.dataset.id, 'Anotação salva.', { tipo, texto })) { const n = $('#nota-nova'); if (n && !n.value) n.value = texto; } },
   async modelo(f, d) {
-    const a = { ...S.ajustes, modelos: { ...S.ajustes.modelos, [f.dataset.id]: d.texto.trim() } };
-    await banco.salvarAjustes(a); S.ajustes = a; S.msg = {}; guardarMsg(); desenhar(); avisar(`${R.MODELOS[f.dataset.id].nome}: texto aprovado.`);
+    const texto = d.texto.trim(); if (!texto) throw new Error('O texto está vazio.');
+    await mudarAjustes((a) => ({ ...a, modelos: { ...a.modelos, [f.dataset.id]: texto } })); desenhar(); avisar(`${R.MODELOS[f.dataset.id].nome}: texto aprovado.`);
   },
 };
 document.addEventListener('submit', async (e) => {
   const f = e.target; if (!f.dataset.f) return;
   e.preventDefault(); if (f.ariaBusy === 'true') return;
-  f.ariaBusy = 'true';
-  try { await FORMULARIOS[f.dataset.f](f, Object.fromEntries(new FormData(f)), e.submitter?.value); } catch (x) { if ($('.erro', f)) erroEm(f, x.message); else avisar(x.message); } finally { f.ariaBusy = 'false'; }
+  f.ariaBusy = 'true'; semRascunho = f;
+  try { await FORMULARIOS[f.dataset.f](f, Object.fromEntries(new FormData(f)), e.submitter?.value); } catch (x) { if ($('.erro', f)) erroEm(f, x.message); else avisar(x.message); } finally { f.ariaBusy = 'false'; semRascunho = null; }
 });
 
 addEventListener('hashchange', () => { if ($('#janela').open) $('#janela').close(); desenhar(); });
 // Ao voltar do WhatsApp ou de outro aparelho: busca o que mudou, sem perder o que está sendo escrito.
-let saiuEm = 0;
-document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { saiuEm = Date.now(); return; }
-  if (demo || !S.logado || $('#janela').open || Date.now() - saiuEm < 3000) return;
-  const digitando = document.activeElement?.matches('input, textarea') && document.activeElement.id !== 'busca';
-  try { await recarregar(); if (!digitando) desenhar(); } catch (e) { if (e.codigo === 'login') { S.logado = false; desenhar(); } }
-});
+let saiuEm = 0, buscouEm = 0;
+async function atualizar() {
+  if (demo || !S.logado || $('#janela').open || Date.now() - buscouEm < 5000) return;
+  buscouEm = Date.now();
+  try { await recarregar(); if (!document.activeElement?.matches('input, textarea, select')) desenhar(); } catch (e) { if (e.codigo === 'login') { S.logado = false; desenhar(); } }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) saiuEm = Date.now(); else if (Date.now() - saiuEm > 3000) atualizar(); });
+addEventListener('focus', atualizar);
 
-try { const g = JSON.parse(sessionStorage.getItem('mc-msg-2')); if (g) { S.msg = g.msg ?? {}; S.foco = g.foco; } } catch { /* começa limpo */ }
+try { const g = JSON.parse(localStorage.getItem(GAVETA_MSG)); if (g) { S.msg = g.msg ?? {}; S.foco = g.foco; } } catch { /* começa limpo */ }
 desenhar(); abrirTudo();

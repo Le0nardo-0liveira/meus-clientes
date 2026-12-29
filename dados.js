@@ -1,6 +1,6 @@
 // Guarda e busca os clientes: no Supabase ou, na demonstração, só neste aparelho.
-import { SUPABASE_URL, SUPABASE_CHAVE } from './config.js?v=8d5c62d53f';
-import { exemplos, DIA } from './exemplos.js?v=8d5c62d53f';
+import { SUPABASE_URL, SUPABASE_CHAVE } from './config.js?v=d07b50a5f7';
+import { exemplos, DIA } from './exemplos.js?v=d07b50a5f7';
 
 // Com "?demo" no endereço, abre a demonstração mesmo com o banco ligado.
 export const demo = !(SUPABASE_URL && SUPABASE_CHAVE) || new URLSearchParams(location.search).has('demo');
@@ -13,7 +13,7 @@ export const agora = () => {
 const falha = (msg, codigo) => Object.assign(new Error(msg), { codigo });
 
 // ---------- demonstração ----------
-const GAVETA = 'meus-clientes-demo-5';
+const GAVETA = 'meus-clientes-demo-6';
 const local = {
   ler() { try { return JSON.parse(localStorage.getItem(GAVETA)); } catch { return null; } },
   gravar(d) { try { localStorage.setItem(GAVETA, JSON.stringify(d)); } catch { /* sem espaço ou janela privada: segue só na memória */ } },
@@ -29,6 +29,7 @@ const bancoDemo = {
   },
   async salvarVarios(l) { const r = []; for (const c of l) r.push(await this.salvar(c)); return r; },
   async excluir(id) { memoria.clientes = memoria.clientes.filter((c) => c.id !== id); local.gravar(memoria); },
+  async lerAjustes() { return structuredClone(memoria.ajustes); },
   async salvarAjustes(a) { memoria.ajustes = a; local.gravar(memoria); },
   async recomecar() { memoria = exemplos(); local.gravar(memoria); },
 };
@@ -37,7 +38,7 @@ const bancoDemo = {
 let ligacao = null;
 const conectar = () => (ligacao ??= new Promise((ok, ruim) => {
   const s = document.createElement('script');
-  s.src = new URL('./supabase.js?v=8d5c62d53f', import.meta.url);
+  s.src = new URL('./supabase.js?v=d07b50a5f7', import.meta.url);
   s.onload = () => ok(window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE, { auth: { storageKey: 'meus-clientes', detectSessionInUrl: false } }));
   s.onerror = () => { ligacao = null; ruim(falha('Sem conexão. Confira a internet e tente de novo.')); };
   document.head.append(s);
@@ -79,6 +80,7 @@ const bancoNuvem = {
   },
   async salvarVarios(l) { return conferir(await (await conectar()).from('mc_clientes').insert(l.map(linha)).select([...COLUNAS, 'versao'].join(','))); },
   async excluir(id) { conferir(await (await conectar()).from('mc_clientes').delete().eq('id', id)); },
+  async lerAjustes() { return conferir(await (await conectar()).from('mc_ajustes').select('dados').maybeSingle())?.dados ?? {}; },
   async salvarAjustes(dados) { conferir(await (await conectar()).from('mc_ajustes').upsert({ dados }, { onConflict: 'user_id' })); },
 };
 export const banco = demo ? bancoDemo : bancoNuvem;

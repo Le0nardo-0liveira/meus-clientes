@@ -10,9 +10,11 @@ export const ORIGENS = { indicacao: 'Indicação', lista: 'Lista', visita: 'Visi
 export const PRAZOS = { chamei: [2], conversando: [1, 3], proposta: [1, 2, 4] };
 // Espera depois do último retorno, antes de encerrar.
 const ESPERA_FINAL = { chamei: 2, conversando: 3, proposta: 3 };
-export const LIMITE_DIA = 30;
-export const LIMITE_NOVOS = 15;
-export const HORARIO = [9, 18];
+// Pessoas novas para ligar por dia. Mensagem só vai para quem autorizou.
+export const LIGACOES_DIA = 15;
+export const TENTATIVAS_LIGACAO = 3;
+export const DIAS_ENTREGA = 7;
+export const HORARIO = [8, 19];
 export const META = { inicio: '2027-01-01', fim: '2027-01-31', alvo: 10, melhor: 15 };
 export const VALOR_PADRAO = 100000; // centavos
 export const MENSAL_PADRAO = 10000;
@@ -68,92 +70,98 @@ const anotar = (c, tipo, texto, agora) => [...c.historico, { tipo, texto, quando
 const esperar = (hoje, dias) => pularDomingo(somar(hoje, dias));
 const comeco = (etapa, hoje) => ({ etapa, vez: 'dele', tentativas: 0, motivo: '', proximo: PRAZOS[etapa] ? esperar(hoje, PRAZOS[etapa][0]) : null });
 
+const ultimo = (c, ...tipos) => c.historico.findLastIndex((h) => tipos.includes(h.tipo));
+// Regra do WhatsApp: só chamar quem autorizou ou escreveu primeiro. Pedir para parar cancela a autorização.
+export const autorizado = (c) => ultimo(c, 'autorizou', 'dele') > ultimo(c, 'parar');
+export const parou = (c) => ultimo(c, 'parar') > ultimo(c, 'autorizou', 'dele');
+export const precisaLigar = (c) => ['chamar', 'chamei'].includes(c.etapa) && !autorizado(c);
+
 // Cada ação devolve o cliente mudado. O original não muda, e por isso dá para desfazer.
 export const ACOES = {
+  autorizou: (c, { hoje, agora, meio = 'ligação' }) => ({ ...c, etapa: 'chamar', vez: 'dele', tentativas: 0, motivo: '', proximo: hoje, historico: anotar(c, 'autorizou', `Autorizou o WhatsApp, por ${meio}`, agora) }),
+  naoAtendeu: (c, { hoje, agora }) => ({ ...c, etapa: 'chamar', vez: 'dele', tentativas: c.tentativas + 1, proximo: esperar(hoje, 1), historico: anotar(c, 'naoAtendeu', 'Ligação: não atendeu', agora) }),
   // Mensagem enviada: primeiro contato, retorno ou resposta, conforme a etapa.
   enviei(c, { hoje, agora }) {
+    if (precisaLigar(c)) throw new Error('Esta pessoa ainda não autorizou o WhatsApp.');
     if (c.etapa === 'chamar') return { ...c, ...comeco('chamei', hoje), historico: anotar(c, 'novo', 'Primeira mensagem enviada', agora) };
+    if (c.etapa === 'fechado') return { ...c, vez: 'dele', proximo: c.proximo > hoje ? c.proximo : esperar(hoje, 2), historico: anotar(c, 'resposta', 'Mensagem enviada', agora) };
     if (c.vez === 'minha') return { ...c, ...comeco(c.etapa, hoje), historico: anotar(c, 'resposta', 'Você respondeu', agora) };
-    if (!PRAZOS[c.etapa]) return { ...c, proximo: c.etapa === 'fechado' ? esperar(hoje, 2) : c.proximo, historico: anotar(c, 'resposta', 'Mensagem enviada', agora) };
+    if (!PRAZOS[c.etapa]) return { ...c, historico: anotar(c, 'resposta', 'Mensagem enviada', agora) };
     const t = c.tentativas + 1;
-    return { ...c, tentativas: t, proximo: esperar(hoje, PRAZOS[c.etapa][t] ?? ESPERA_FINAL[c.etapa]),
-      historico: anotar(c, c.etapa === 'chamei' ? 'retorno' : 'resposta', `${t}º retorno enviado`, agora) };
+    return { ...c, tentativas: t, proximo: esperar(hoje, PRAZOS[c.etapa][t] ?? ESPERA_FINAL[c.etapa]), historico: anotar(c, 'retorno', `${t}º retorno enviado`, agora) };
   },
-  respondeu: (c, { hoje, agora }) => ({ ...c, etapa: ['chamar', 'chamei', 'nao'].includes(c.etapa) ? 'conversando' : c.etapa, vez: 'minha', tentativas: 0, motivo: '', proximo: hoje, historico: anotar(c, 'dele', 'Respondeu você', agora) }),
+  // Em Fechado, a data da entrega continua valendo.
+  respondeu: (c, { hoje, agora }) => ({ ...c, etapa: ['chamar', 'chamei', 'nao'].includes(c.etapa) ? 'conversando' : c.etapa, vez: 'minha', tentativas: 0, motivo: '', proximo: c.etapa === 'fechado' ? c.proximo : hoje, historico: anotar(c, 'dele', 'Respondeu você', agora) }),
   proposta: (c, { hoje, agora }) => ({ ...c, ...comeco('proposta', hoje), historico: anotar(c, 'resposta', `Proposta enviada: ${reais(c.valor)}`, agora) }),
-  fechou: (c, { hoje, agora, valor = c.valor, mensalidade = c.mensalidade }) => ({ ...c, ...comeco('fechado', hoje), valor, mensalidade, fechado_em: hoje, pago_em: null, historico: anotar(c, 'dinheiro', `Pagou a entrada: ${reais(entrada({ valor }))}`, agora) }),
+  fechou: (c, { hoje, agora, valor = c.valor, mensalidade = c.mensalidade, entrega }) => ({ ...c, ...comeco('fechado', hoje), valor, mensalidade, proximo: dataBoa(entrega) ? pularDomingo(entrega) : esperar(hoje, DIAS_ENTREGA), fechado_em: hoje, pago_em: null, historico: anotar(c, 'dinheiro', `Pagou a entrada: ${reais(entrada({ valor }))}`, agora) }),
   pagou: (c, { hoje, agora }) => ({ ...c, ...comeco('pago', hoje), fechado_em: c.fechado_em ?? hoje, pago_em: hoje, historico: anotar(c, 'dinheiro', `Pagou o restante: ${reais(c.valor - entrada(c))}`, agora) }),
-  naoQuis: (c, { hoje, agora, motivo = 'recusou' }) => ({ ...c, ...comeco('nao', hoje), motivo, historico: anotar(c, 'etapa', `Encerrado: ${motivo}`, agora) }),
-  adiar: (c, { data }) => ({ ...c, proximo: data ? pularDomingo(data) : null }),
-  registrar(c, { hoje, agora, tipo, texto }) {
-    const h = { historico: anotar(c, tipo, texto, agora) };
-    return tipo !== 'nota' && c.etapa === 'chamar' ? { ...c, ...comeco('chamei', hoje), ...h } : { ...c, ...h };
-  },
+  naoQuis: (c, { hoje, agora, motivo = 'recusou', ligou }) => ({ ...c, ...comeco('nao', hoje), motivo, fechado_em: null, pago_em: null, historico: anotar(c, motivo === PARAR ? 'parar' : ligou ? 'recusou' : 'etapa', `Encerrado: ${motivo}`, agora) }),
+  // Quem foi remarcado ganha mais uma chance antes da pergunta de encerrar.
+  adiar: (c, { data }) => ({ ...c, tentativas: Math.min(c.tentativas, Math.max(0, chances(c) - 1)), proximo: data ? pularDomingo(data) : null }),
+  registrar: (c, { agora, tipo, texto }) => ({ ...c, historico: anotar(c, tipo, texto, agora) }),
   // Correção manual da etapa.
   mover(c, ctx) {
     if (ctx.etapa === c.etapa) return c;
     const base = { ...c, ...comeco(ctx.etapa, ctx.hoje), historico: anotar(c, 'etapa', `Passou para ${ETAPAS[ctx.etapa]}`, ctx.agora) };
     if (ctx.etapa === 'conversando') Object.assign(base, { vez: 'minha', proximo: ctx.hoje });
     if (!['fechado', 'pago'].includes(ctx.etapa)) Object.assign(base, { fechado_em: null, pago_em: null });
-    if (ctx.etapa === 'fechado') Object.assign(base, { fechado_em: c.fechado_em ?? ctx.hoje, pago_em: null });
+    if (ctx.etapa === 'fechado') Object.assign(base, { fechado_em: c.fechado_em ?? ctx.hoje, pago_em: null, proximo: esperar(ctx.hoje, DIAS_ENTREGA) });
     if (ctx.etapa === 'pago') Object.assign(base, { fechado_em: c.fechado_em ?? ctx.hoje, pago_em: ctx.hoje });
     return base;
   },
 };
+export const PARAR = 'pediu para parar';
+export const dataBoa = (v) => /^20[2-9]\d-\d\d-\d\d$/.test(v ?? '');
 
 const venceu = (c, hoje) => !!c.proximo && c.proximo <= hoje;
-const acabou = (c) => !!PRAZOS[c.etapa] && c.vez === 'dele' && c.tentativas >= PRAZOS[c.etapa].length;
-// Quem não respondeu nem ao retorno: sai da fila sozinho.
-export const semResposta = (c, hoje) => c.etapa === 'chamei' && acabou(c) && venceu(c, hoje);
-// Quem já conversou não some sozinho: a pessoa decide.
-export const decidir = (c, hoje) => ['conversando', 'proposta'].includes(c.etapa) && acabou(c) && venceu(c, hoje);
-export const fria = (c) => ['chamar', 'chamei'].includes(c.etapa);
+const chances = (c) => (c.etapa === 'chamar' ? TENTATIVAS_LIGACAO : PRAZOS[c.etapa]?.length ?? 0);
+// Ninguém some sozinho: depois do último retorno ou da terceira ligação, a pessoa decide.
+export const decidir = (c, hoje) => chances(c) > 0 && c.vez === 'dele' && c.tentativas >= chances(c) && venceu(c, hoje) && (c.etapa !== 'chamar' || !autorizado(c));
 
 export function contarHoje(lista, hoje) {
-  let novos = 0, retornos = 0;
-  for (const c of lista) for (const h of c.historico) {
-    if (h.tipo !== 'novo' && h.tipo !== 'retorno') continue;
-    if (dataDe(new Date(h.quando)) !== hoje) continue;
-    if (h.tipo === 'novo') novos++; else retornos++;
+  const r = { ligacoes: 0, mensagens: 0 };
+  for (const c of lista) {
+    const tipos = c.historico.filter((h) => dataDe(new Date(h.quando)) === hoje).map((h) => h.tipo);
+    if (tipos.some((x) => ['autorizou', 'naoAtendeu', 'recusou'].includes(x))) r.ligacoes++;
+    r.mensagens += tipos.filter((x) => x === 'novo' || x === 'retorno').length;
   }
-  return { novos, retornos, total: novos + retornos };
+  return r;
 }
 
-// Ordem da fila: quem espera você, propostas, conversas e cobranças, retornos e, por fim, contatos novos.
+// Ordem da fila: quem espera você, quem autorizou, propostas, conversas e cobranças, retornos e, por fim, ligações.
 export function fila(lista, hoje) {
-  const { novos, total } = contarHoje(lista, hoje);
+  const { ligacoes } = contarHoje(lista, hoje);
   const grupo = (c) => {
     if (c.vez === 'minha' && ['conversando', 'proposta', 'fechado'].includes(c.etapa)) return 0;
-    if (domingo(hoje)) return -1;
-    if (c.etapa === 'chamar') return !c.proximo || venceu(c, hoje) ? 4 : -1;
-    if (!venceu(c, hoje)) return -1;
-    return { proposta: 1, conversando: 2, fechado: 2, chamei: 3 }[c.etapa] ?? -1;
+    if (domingo(hoje) || (c.proximo && !venceu(c, hoje))) return -1;
+    if (precisaLigar(c)) return 5;
+    if (c.etapa === 'chamar') return 1;
+    return { proposta: 2, conversando: 3, fechado: 3, chamei: 4 }[c.etapa] ?? -1;
   };
-  const g = [[], [], [], [], []];
+  const g = [[], [], [], [], [], []];
   for (const c of lista) { const i = grupo(c); if (i >= 0) g[i].push(c); }
-  for (const i of [0, 1, 2, 3]) g[i].sort((a, b) => (a.proximo ?? '').localeCompare(b.proximo ?? ''));
-  g[4].sort((a, b) => (b.origem === 'indicacao') - (a.origem === 'indicacao') || a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR'));
-  const sobra = Math.max(0, LIMITE_DIA - total);
-  const retornos = g[3].slice(0, sobra);
-  const chamar = g[4].slice(0, Math.max(0, Math.min(sobra - retornos.length, LIMITE_NOVOS - novos)));
-  return { itens: [...g[0], ...g[1], ...g[2], ...retornos, ...chamar], porTras: g[3].length + g[4].length - retornos.length - chamar.length };
+  for (const i of [0, 1, 2, 3, 4]) g[i].sort((a, b) => (a.proximo ?? '').localeCompare(b.proximo ?? ''));
+  g[5].sort((a, b) => (b.origem === 'indicacao') - (a.origem === 'indicacao') || !!b.proximo - !!a.proximo || a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const ligar = g[5].slice(0, Math.max(0, LIGACOES_DIA - ligacoes));
+  return { itens: [...g.slice(0, 5).flat(), ...ligar], porTras: g[5].length - ligar.length };
 }
 
 export function meta(lista, hoje) {
-  const feitos = lista.filter((c) => c.fechado_em && c.fechado_em >= META.inicio && c.fechado_em <= META.fim).length;
+  const feitos = lista.filter((c) => ['fechado', 'pago'].includes(c.etapa) && c.fechado_em && c.fechado_em >= META.inicio && c.fechado_em <= META.fim).length;
   const alvo = feitos >= META.alvo ? META.melhor : META.alvo;
   const dias = hoje > META.fim ? 0 : diasEntre(hoje < META.inicio ? META.inicio : hoje, META.fim) + 1;
   return { feitos, alvo, falta: Math.max(0, alvo - feitos), dias, comecaEm: Math.max(0, diasEntre(hoje, META.inicio)) };
 }
 
 // ---------- mensagens ----------
+export const ROTEIRO = 'Oi, aqui é o Leonardo. Eu faço sites para empresas e queria te mostrar uma ideia para {negocio}. Posso te mandar pelo WhatsApp?';
 export const MODELOS = {
-  primeiro: { nome: 'Primeiro contato', quando: 'Para quem está nas suas listas.', texto: 'Olá, tudo bem? Meu nome é Leonardo e trabalho com criação de sites profissionais para empresas.\n\nEncontrei {negocio} no Google, {nota}, e não achei um site de vocês. Um site próprio ajuda quem está pesquisando a conhecer os serviços, ver fotos e falar direto com vocês pelo WhatsApp.\n\nPosso te apresentar uma ideia pensada para o seu negócio?\n\nSe não tiver interesse, é só me avisar que não escrevo mais.' },
-  indicacao: { nome: 'Primeiro contato por indicação', quando: 'Para quem alguém indicou.', texto: 'Olá, tudo bem? Meu nome é Leonardo e trabalho com criação de sites profissionais para empresas. Recebi o seu contato por indicação.\n\nDesenvolvo sites sob medida, do design à publicação, para apresentar bem o negócio e facilitar o contato de novos clientes.\n\nPosso te apresentar uma ideia pensada para {negocio}?' },
+  autorizado: { nome: 'Primeira mensagem', quando: 'Para quem autorizou na ligação ou na visita.', texto: 'Olá! Aqui é o Leonardo, que falou com você sobre o site. Como combinamos, estou te chamando por aqui.\n\nA ideia é um site profissional para {negocio}, com seus serviços, fotos e um botão que leva o cliente direto para o seu WhatsApp.\n\nQuer que eu te mostre como ficaria?' },
+  indicacao: { nome: 'Primeira mensagem por indicação', quando: 'Para quem autorizou por meio de quem indicou.', texto: 'Olá, tudo bem? Meu nome é Leonardo e trabalho com criação de sites profissionais para empresas. Quem me indicou disse que eu podia te chamar por aqui.\n\nPosso te mostrar uma ideia de site para {negocio}?\n\nSe não tiver interesse, é só me avisar que não escrevo mais.' },
   resposta: { nome: 'Resposta', quando: 'Para quem respondeu e quer conversar.', texto: 'Obrigado por responder! Para eu te apresentar uma ideia que combine com {negocio}, me conta duas coisas:\n\n1. Quais serviços você mais quer destacar?\n2. O que você espera do site: mais contatos, mostrar seu trabalho ou outra coisa?' },
-  retorno: { nome: 'Retorno', quando: 'Para quem parou de responder.', texto: 'Olá! Conseguiu ver minha última mensagem? Se fizer sentido ter um site profissional para {negocio}, posso te explicar como funciona em poucos minutos.\n\nSe não for o momento, sem problema, é só me avisar.' },
+  retorno: { nome: 'Retorno', quando: 'Para quem parou de responder.', texto: 'Olá! Retomando nossa conversa sobre o site para {negocio}. Ficou alguma dúvida que eu possa responder?\n\nSe não for o momento, sem problema, é só me avisar.' },
   proposta: { nome: 'Proposta', quando: 'Preço e condições.', texto: 'Olá! Segue a proposta para {negocio}:\n\n• Criação do site com design próprio, apresentando serviços, fotos, localização e botão de WhatsApp\n• Versão para celular e computador\n• Investimento: {valor}, sendo {entrada} para começar e {restante} na entrega\n• Mensalidade: {mensalidade}, com hospedagem e pequenas mudanças\n\nPodemos começar?' },
-  fechamento: { nome: 'Resposta sobre a proposta', quando: 'Para quem respondeu depois de receber o preço.', texto: 'Obrigado por responder! Se estiver tudo certo com a proposta, começamos com a entrada de {entrada}. Posso te mandar o Pix?\n\nSe ficou alguma dúvida, pode me perguntar.' },
+  fechamento: { nome: 'Resposta sobre a proposta', quando: 'Para quem respondeu depois de receber o preço.', texto: 'Obrigado por responder! Ficou alguma dúvida sobre a proposta?\n\nSe estiver tudo certo, começamos com a entrada de {entrada}. Posso te mandar o Pix?' },
   restante: { nome: 'Cobrar o restante', quando: 'Para quando o site estiver pronto.', texto: 'Oi! O site de {negocio} está pronto. Falta a segunda parte, de {restante}, para concluir a entrega. Posso te mandar o Pix?' },
 };
 export function preencher(texto, c) {
@@ -166,7 +174,7 @@ export function modeloPara(c) {
   if (['pago', 'nao'].includes(c.etapa)) return null;
   if (c.vez === 'minha') return c.etapa === 'proposta' ? 'fechamento' : 'resposta';
   if (c.etapa === 'fechado') return 'restante';
-  if (c.etapa === 'chamar') return c.origem === 'indicacao' ? 'indicacao' : 'primeiro';
+  if (c.etapa === 'chamar') return c.historico.findLast((h) => h.tipo === 'autorizou')?.texto.endsWith('indicação') ? 'indicacao' : 'autorizado';
   return 'retorno';
 }
 export const linkZap = (c, texto) => `https://wa.me/${c.telefone}${texto ? `?text=${encodeURIComponent(texto)}` : ''}`;
@@ -189,17 +197,21 @@ export function lerCsv(texto) {
   const [cab, ...resto] = linhas.filter((l) => l.some((x) => x.trim()));
   return resto.map((l) => Object.fromEntries((cab ?? []).map((k, i) => [simples(k), (l[i] ?? '').trim()])));
 }
-export function prepararImportacao(linhas, lista) {
-  const vistos = new Set(lista.map((c) => chave(c.telefone)).filter(Boolean));
-  const entram = [], repetidos = [], invalidos = [];
+// "bloqueados" guarda só o final do telefone de quem pediu para parar e foi apagado.
+export function prepararImportacao(linhas, lista, bloqueados = []) {
+  const vistos = new Set(lista.map((c) => chave(c.telefone)).filter(Boolean)), fora = new Set(bloqueados);
+  const entram = [], repetidos = [], invalidos = [], pararam = [];
   let ordem = lista.reduce((m, c) => Math.max(m, c.ordem), 0);
+  const corta = (v, n) => String(v ?? '').slice(0, n);
   for (const l of linhas) {
-    const nome = (l.nome || l.negocio || '').slice(0, 80), tel = telefone(l.telefone);
+    const nome = corta(l.nome || l.negocio, 80).trim(), tel = telefone(l.telefone);
     if (!nome || !tel) { invalidos.push(nome || 'Linha sem nome'); continue; }
+    if (fora.has(chave(tel))) { pararam.push(nome); continue; }
     if (vistos.has(chave(tel))) { repetidos.push(nome); continue; }
     vistos.add(chave(tel));
-    entram.push(novo({ nome, telefone: tel, ramo: l.ramo ?? '', cidade: l.cidade ?? '', site: l.site ?? '', origem: 'lista', ordem: ++ordem,
-      nota: Number(String(l.nota ?? '').replace(',', '.')) || null, avaliacoes: Number(String(l.avaliacoes ?? '').replace(/\D/g, '')) || null }));
+    const nota = Number(String(l.nota ?? '').replace(',', '.')), aval = Number(String(l.avaliacoes ?? '').replace(/\D/g, ''));
+    entram.push(novo({ nome, telefone: tel, ramo: corta(l.ramo, 60), cidade: corta(l.cidade, 60), site: corta(l.site, 200), origem: 'lista', ordem: ++ordem,
+      nota: nota > 0 && nota <= 5 ? nota : null, avaliacoes: aval > 0 && aval < 1e9 ? aval : null }));
   }
-  return { entram, repetidos, invalidos };
+  return { entram, repetidos, invalidos, pararam };
 }
